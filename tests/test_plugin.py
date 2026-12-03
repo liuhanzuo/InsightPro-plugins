@@ -15,7 +15,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 PLUGIN = ROOT / 'plugins' / 'insightpro'
-SKILLS = ['find-domain', 'search', 'ideate']
+SKILLS = ['find-domain', 'search', 'ideate', 'multi']
 CLIENT = ROOT / 'src' / 'insightpro.py'
 sys.path.insert(0, str(ROOT / 'tools'))
 sys.path.insert(0, str(ROOT / 'src'))
@@ -67,13 +67,19 @@ class Layout(unittest.TestCase):
             self.assertTrue(desc.startswith('InsightPro:'), skill)
             self.assertLess(len(desc), 1024, f'{skill}: description too long')
             self.assertLess(len(body.splitlines()), 500, f'{skill}: SKILL.md over 500 lines')
-        ideate, _ = frontmatter(PLUGIN / 'skills' / 'ideate' / 'SKILL.md')
-        self.assertEqual(ideate.get('disable-model-invocation'), 'true')
+        for skill in ('ideate', 'multi'):
+            fields, _ = frontmatter(PLUGIN / 'skills' / skill / 'SKILL.md')
+            self.assertEqual(fields.get('disable-model-invocation'), 'true', skill)
 
     def test_no_old_service_hosts(self):
         for path in PLUGIN.rglob('*'):
             if path.is_file() and path.suffix in {'.md', '.py', '.json'}:
                 self.assertNotIn('xiaoaojianghu', path.read_text(encoding='utf-8', errors='replace'), str(path))
+
+    def test_vendored_tools_identical(self):
+        for name in ('web_search.py', 'library_client.py'):
+            self.assertEqual(sha(PLUGIN / 'skills' / 'multi' / 'scripts' / name),
+                             sha(PLUGIN / 'skills' / 'ideate' / 'scripts' / name), name)
 
     def test_research_prompt_is_regenerated(self):
         import build_research_prompt as brp

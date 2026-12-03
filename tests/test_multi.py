@@ -1,0 +1,271 @@
+#!/usr/bin/env python3
+"""Tests for the multi skill's orchestrator (offline: a fake engine and stub CLIs stand in for real agents)."""
+import json
+import os
+import stat
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+SKILL = ROOT / 'plugins' / 'insightpro' / 'skills' / 'multi'
+MULTI = SKILL / 'scripts' / 'multi.py'
+sys.path.insert(0, str(SKILL / 'scripts'))
+sys.path.insert(0, str(ROOT / 'tools'))
+import multi  # noqa: E402
+
+QUESTION = 'make LLM reasoning stop early once the answer is confident'
+DOMAIN = ['--domain', 'adaptive-compute-termination', '--domain-name', 'Adaptive computation']
+
+
+def run_cli(*args, env=None):
+    e = dict(os.environ)
+    e.pop('INSIGHTPRO_FAKE_FAIL_ONCE', None); e.pop('INSIGHTPRO_FAKE_CRASH', None)
+    e.update(env or {})
+    return subprocess.run([sys.executable, str(MULTI), *args], capture_output=True, text=True, env=e, timeout=120)
+
+
+class Templates(unittest.TestCase):
+    def test_templates_are_regenerated(self):
+        import build_multi_prompts as b
+        for name, text in b.build_all().items():
+            self.assertEqual(text, (SKILL / 'references' / name).read_text(encoding='utf-8'),
+                             f'{name} is stale; run tools/build_multi_prompts.py')
+
+    def test_followups_match_originals_with_defaults(self):
+        import build_multi_prompts as b
+        for name in ('discuss', 'respond', 'select'):
+            tpl = multi.template(name)
+            got = tpl.format(n_authors=6, n_total=30, n_peers=5, n_own=5, work='/work',
+                             author='{author}', own='{own}', domain='{domain}')
+            want = (ROOT / 'tools' / 'multi_sources' / f'{name}.md').read_text(encoding='utf-8')
+            want = want.replace(b.OLD_CHANNEL, b.NEW_CHANNEL).replace('{{', '{').replace('}}', '}')
+            self.assertEqual(got, want, name)
+
+    def test_generation_rendering(self):
+        cfg = {'date': '2026-12-03', 'question': QUESTION, 'domain': 'd-id', 'domain_name': 'D name',
+               'cards': 4, 'authors': 3}
+        text = multi.render(cfg, 'generate', Path('/w'))
+        for token in ('{current_date}', '{user_question}', '{domain_name}', '{domain_id}', '{n_cards}', '{n_authors}',
+                      '{api_base}', 'raw.githubusercontent.com', 'Top1'):
+            self.assertNotIn(token, text)
+        self.assertIn('submit 4 research ideas', text)
+        self.assertIn('JSON array of length exactly 4', text)
+        self.assertIn('D name (d-id)', text)
+        self.assertIn(QUESTION, text)
+        self.assertIn('tools/web_search.py search', text)
+
+    def test_followup_rendering(self):
+        cfg = {'authors': 3, 'cards': 2, 'domain': 'd', 'domain_name': 'D'}
+        text = multi.render(cfg, 'respond', Path('/runs/x/authors/author-02/work'), 'author-02', ['c-003', 'c-004'])
+        self.assertIn('The discussion of all 3 original authors is in /runs/x/authors/author-02/work/debate/discussions.json', text)
+        self.assertIn('the 6 frozen original cards', text)
+        self.assertIn('Your 2 cards are c-003, c-004.', text)
+        self.assertIn('each of the other 2 critics', text)
+        self.assertIn('Knowledge channels for this group (web version)', text)
+        self.assertNotIn('/work/', text.replace('/authors/author-02/work/', '/'))
+
+
+class Pipeline(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.run_dir = Path(self.tmp.name) / 'run'
+
+    def tearDown(self):
+        for p in Path(self.tmp.name).rglob('*'):
+            if p.is_file():
+                p.chmod(stat.S_IWUSR | stat.S_IRUSR)
+        self.tmp.cleanup()
+
+    def start(self, env=None, authors='3', cards='2'):
+        return run_cli('start', '--question', QUESTION, *DOMAIN, '--engine', 'fake', '--authors', authors,
+                       '--cards', cards, '--run-dir', str(self.run_dir), env=env)
+
+    def test_full_run(self):
+        r = self.start(env={'INSIGHTPRO_FAKE_FAIL_ONCE': 'discuss:author-02,select:selector'})
+        self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
+        run = self.run_dir
+        ideas = json.loads((run / 'IDEAS.json').read_text())
+        self.assertEqual([i['rank'] for i in ideas], [1, 2, 3, 4, 5])
+        self.assertEqual(len(json.loads((run / 'generation.json').read_text())), 6)
+        self.assertTrue((run / 'SUMMARY.md').read_text().startswith('# InsightPro Multi run'))
+        # frozen artifacts are read-only
+        for name in ('generation.json', 'discussions.json', 'responses.json', 'final_pool.json'):
+            self.assertFalse(os.access(run / name, os.W_OK), name)
+        self.assertFalse(os.access(run / 'authors/author-01/work/out/IDEAS.json', os.W_OK))
+        # each author's later turns continue its generation session; the selector uses a new one
+        sessions = set()
+        for a in ('author-01', 'author-02', 'author-03'):
+            gen = json.loads((run / f'authors/{a}/generate/accepted.json').read_text())['session']
+            for phase in ('discuss', 'respond'):
+                self.assertEqual(json.loads((run / f'authors/{a}/{phase}/accepted.json').read_text())['session'], gen)
+            sessions.add(gen)
+        sel = json.loads((run / 'selector/select/accepted.json').read_text())['session']
+        self.assertNotIn(sel, sessions)
+        # retries happened in the same session with the located error in the prompt
+        prompt2 = (run / 'authors/author-02/discuss/attempt-02/prompt.md').read_text()
+        self.assertTrue(prompt2.startswith(multi.FIX_PREFIX))
+        self.assertTrue((run / 'selector/select/attempt-02').is_dir())
+        # tools were copied into every workspace
+        for w in ('authors/author-01/work', 'selector/work'):
+            for t in multi.TOOL_FILES:
+                self.assertTrue((run / w / 'tools' / t).is_file())
+
+    def test_crash_then_resume(self):
+        r = self.start(env={'INSIGHTPRO_FAKE_CRASH': 'respond:author-03'})
+        self.assertNotEqual(r.returncode, 0)
+        st = json.loads((self.run_dir / 'state.json').read_text())
+        self.assertEqual(st['status'], 'needs_attention')
+        self.assertEqual(st['stages'], {'generate': 'completed', 'discuss': 'completed'})
+        s = run_cli('status', '--run-dir', str(self.run_dir))
+        self.assertIn('needs_attention', s.stdout)
+        r = run_cli('resume', '--run-dir', str(self.run_dir))
+        self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
+        self.assertTrue((self.run_dir / 'IDEAS.json').exists())
+        # finished authors were not re-run
+        self.assertEqual(len(list((self.run_dir / 'authors/author-01/respond').glob('attempt-*'))), 1)
+
+    def test_rejects_too_few_cards(self):
+        r = self.start(authors='2', cards='2')
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn('authors x cards >= 5', r.stderr)
+
+    def test_refuses_existing_run(self):
+        self.assertEqual(self.start().returncode, 0)
+        r = self.start()
+        self.assertIn('already has a run', r.stderr)
+
+
+IDEA = multi.FakeEngine.idea('x')
+POOL = [{'card_id': f'c-00{i}', 'author': f'author-0{(i + 1) // 2}', 'idea': dict(IDEA, title=f't{i}')}
+        for i in range(1, 7)]
+
+
+class Validators(unittest.TestCase):
+    authors = ['author-01', 'author-02', 'author-03']
+    idea = IDEA
+    pool = POOL
+
+    def test_discussion(self):
+        good = {'author': 'author-01', 'peer_notes': [
+            {'peer': 'author-02', 'card_ids': ['c-003'], 'assessment': 'a', 'suggestion': 's'},
+            {'peer': 'author-03', 'card_ids': ['c-005'], 'assessment': 'a', 'suggestion': 's'}]}
+        multi.validate_discussion(good, 'author-01', self.pool, self.authors)
+        bad = json.loads(json.dumps(good)); bad['peer_notes'][1]['card_ids'] = ['c-001']
+        with self.assertRaisesRegex(ValueError, 'do not belong'):
+            multi.validate_discussion(bad, 'author-01', self.pool, self.authors)
+        bad = json.loads(json.dumps(good)); bad['peer_notes'].pop()
+        with self.assertRaisesRegex(ValueError, 'exactly once'):
+            multi.validate_discussion(bad, 'author-01', self.pool, self.authors)
+
+    def test_response(self):
+        own = [c for c in self.pool if c['author'] == 'author-01']
+        good = {'author': 'author-01', 'responses': [{'critic': 'author-02', 'response': 'r'},
+                                                     {'critic': 'author-03', 'response': 'r'}],
+                'decisions': [{'card_id': c['card_id'], 'action': 'retain', 'reason': 'ok', 'idea': c['idea']} for c in own]}
+        multi.validate_response(good, 'author-01', self.pool, self.authors)
+        bad = json.loads(json.dumps(good)); bad['decisions'][0]['idea']['title'] = 'changed'
+        with self.assertRaisesRegex(ValueError, 'identical'):
+            multi.validate_response(bad, 'author-01', self.pool, self.authors)
+        bad = json.loads(json.dumps(good)); bad['decisions'][0].update(action='revise', idea={'title': 'only a title'})
+        with self.assertRaisesRegex(ValueError, 'revised'):
+            multi.validate_response(bad, 'author-01', self.pool, self.authors)
+
+    def test_selection(self):
+        ids = [c['card_id'] for c in self.pool]
+        good = {'top5': [{'rank': i + 1, 'card': ids[i], 'reason': 'r'} for i in range(5)]}
+        multi.validate_selection(good, ids)
+        bad = json.loads(json.dumps(good)); bad['top5'][4]['card'] = ids[0]
+        with self.assertRaisesRegex(ValueError, 'distinct'):
+            multi.validate_selection(bad, ids)
+
+    def test_generation(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp)
+            multi.save(out / 'IDEAS.json', [self.idea, {'title': 'incomplete'}])
+            with self.assertRaisesRegex(ValueError, 'idea 2'):
+                multi.validate_generation(out, 2)
+
+
+STUB = r'''#!/usr/bin/env python3
+import json, sys, os
+argv = sys.argv[1:]
+prompt = sys.stdin.read()
+with open(os.environ['STUB_LOG'], 'a') as f:
+    f.write(json.dumps({'argv': argv, 'cwd': os.getcwd(), 'prompt_head': prompt[:40],
+                        'claudecode': os.environ.get('CLAUDECODE')}) + '\n')
+if os.path.basename(sys.argv[0]) == 'claude':
+    sid = argv[argv.index('--session-id') + 1] if '--session-id' in argv else argv[argv.index('--resume') + 1]
+    print(json.dumps({'type': 'result', 'is_error': False, 'session_id': sid, 'total_cost_usd': 0.5, 'result': 'done'}))
+else:
+    tid = argv[argv.index('resume') + 1] if 'resume' in argv else '11111111-2222-3333-4444-555555555555'
+    print(json.dumps({'type': 'thread.started', 'thread_id': tid}))
+    print(json.dumps({'type': 'item.completed', 'item': {'type': 'agent_message', 'text': 'done'}}))
+    print(json.dumps({'type': 'turn.completed', 'usage': {'input_tokens': 10}}))
+'''
+
+
+class Engines(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        d = Path(self.tmp.name)
+        for name in ('claude', 'codex'):
+            (d / name).write_text(STUB)
+            (d / name).chmod(0o755)
+        self.log = d / 'calls.jsonl'
+        os.environ['STUB_LOG'] = str(self.log)
+        os.environ['CLAUDECODE'] = '1'
+        self.d = d
+
+    def tearDown(self):
+        os.environ.pop('STUB_LOG', None); os.environ.pop('CLAUDECODE', None)
+        self.tmp.cleanup()
+
+    def calls(self):
+        return [json.loads(l) for l in self.log.read_text().splitlines()]
+
+    def test_claude_commands(self):
+        eng = multi.ClaudeEngine({'engine_options': {'bin': str(self.d / 'claude'), 'model': 'sonnet',
+                                                     'effort': 'high', 'max_budget_usd': 3}})
+        sid = eng.new_session()
+        r1 = eng.run('generate prompt', self.d, sid, False, {}, self.d / 'l.log', 30)
+        r2 = eng.run('discuss prompt', self.d, sid, True, {}, self.d / 'l.log', 30)
+        self.assertTrue(r1['ok'] and r2['ok'])
+        self.assertEqual(r1['session'], sid); self.assertEqual(r1['cost_usd'], 0.5)
+        first, second = self.calls()
+        a = first['argv']
+        self.assertEqual(a[:4], ['-p', '--output-format', 'stream-json', '--verbose'])
+        self.assertIn('--session-id', a); self.assertNotIn('--resume', a)
+        self.assertIn('--resume', second['argv']); self.assertNotIn('--session-id', second['argv'])
+        for flag, val in (('--model', 'sonnet'), ('--effort', 'high'), ('--max-budget-usd', '3'),
+                          ('--permission-mode', 'acceptEdits')):
+            self.assertEqual(a[a.index(flag) + 1], val)
+        self.assertIn('Agent', a[a.index('--disallowedTools'):])
+        self.assertIn('WebSearch', a[a.index('--allowedTools'):a.index('--disallowedTools')])
+        self.assertIsNone(first['claudecode'], 'CLAUDECODE must be removed for the nested CLI')
+        self.assertEqual(first['prompt_head'], 'generate prompt')
+
+    def test_codex_commands(self):
+        eng = multi.CodexEngine({'engine_options': {'bin': str(self.d / 'codex'), 'model': 'gpt-x', 'effort': 'low'}})
+        r1 = eng.run('generate prompt', self.d, None, False, {}, self.d / 'l.log', 30)
+        self.assertTrue(r1['ok'])
+        tid = r1['session']
+        r2 = eng.run('discuss prompt', self.d, tid, True, {}, self.d / 'l.log', 30)
+        self.assertEqual(r2['session'], tid)
+        first, second = self.calls()
+        a = first['argv']
+        self.assertEqual(a[:2], ['exec', '--json'])
+        self.assertEqual(a[a.index('-s') + 1], 'workspace-write')
+        self.assertIn('sandbox_workspace_write.network_access=true', a)
+        self.assertIn('web_search="live"', a)
+        self.assertEqual(a[a.index('-m') + 1], 'gpt-x')
+        self.assertEqual(a[-1], '-'); self.assertNotIn('resume', a)
+        b = second['argv']
+        self.assertEqual(b[-3:], ['resume', tid, '-'])
+        self.assertLess(b.index('-s'), b.index('resume'))
+
+
+if __name__ == '__main__':
+    unittest.main()

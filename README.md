@@ -18,7 +18,7 @@ Repository: https://github.com/liuhanzuo/InsightPro-plugins
 ```
 
 To try it without installing: `claude --plugin-dir ./plugins/insightpro`.
-Skills: `/insightpro:find-domain`, `/insightpro:search`, `/insightpro:ideate`.
+Skills: `/insightpro:find-domain`, `/insightpro:search`, `/insightpro:ideate`, `/insightpro:multi`.
 
 **Codex**:
 
@@ -41,9 +41,12 @@ plugins/insightpro/
   skills/find-domain/               find domains by meaning, preview insights and problems
   skills/search/                    entries and papers by meaning, term, entry id, paper id or arXiv id
   skills/ideate/                    full research run -> IDEAS.json, IDEA.md, SEARCH_LOG.md
+  skills/multi/                     multi-author run (orchestrator scripts/multi.py) -> Top5 IDEAS.json, SUMMARY.md
 src/insightpro.py                   canonical client, copied into each skill by tools/sync_client.sh
 tools/build_research_prompt.py      derives skills/ideate/references/research_prompt.md from the demo prompt
-tests/test_plugin.py                layout and client checks (INSIGHTPRO_LIVE=1 adds live API checks)
+tools/build_multi_prompts.py        derives skills/multi/references/*.md (web version) from the demo prompt and multi-api prompts
+tests/                              layout, client and multi-orchestrator checks (INSIGHTPRO_LIVE=1 adds live API checks)
+docs/MULTI_AGENT_DESIGN.md          why the multi skill is built the way it is
 ```
 
 ## Development
@@ -51,6 +54,7 @@ tests/test_plugin.py                layout and client checks (INSIGHTPRO_LIVE=1 
 ```bash
 sh tools/sync_client.sh                 # after editing src/insightpro.py
 python3 tools/build_research_prompt.py  # after updating tools/research_prompt.source.md
+python3 tools/build_multi_prompts.py    # after updating the prompt sources
 INSIGHTPRO_LIVE=1 python3 -m unittest discover -s tests -v
 claude plugin validate plugins/insightpro && claude plugin validate .
 ```

@@ -1,6 +1,6 @@
 # Porting InsightPro Multi to the plugin (design notes)
 
-Status: research notes, 2026-12-03. Nothing here is implemented yet.
+Status: option A is implemented as the `multi` skill (`skills/multi/scripts/multi.py`, plugin 0.2.0, 2026-12-03); all stages use the web version.
 
 ## 1. What InsightPro Multi does today
 

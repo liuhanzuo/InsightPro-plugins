@@ -1,11 +1,13 @@
 #!/bin/sh
-# Copy the canonical client into every skill that uses it (skills cannot share files portably).
+# Copy shared scripts into every skill that uses them (skills cannot share files portably).
 set -e
 cd "$(dirname "$0")/.."
-for skill in find-domain search ideate; do
-  mkdir -p "plugins/insightpro/skills/$skill/scripts"
-  cp src/insightpro.py "plugins/insightpro/skills/$skill/scripts/insightpro.py"
-  chmod 755 "plugins/insightpro/skills/$skill/scripts/insightpro.py"
+S=plugins/insightpro/skills
+for skill in find-domain search ideate multi; do
+  mkdir -p "$S/$skill/scripts"
+  cp src/insightpro.py "$S/$skill/scripts/insightpro.py"
 done
-chmod 755 plugins/insightpro/skills/ideate/scripts/*.py src/insightpro.py
-echo "synced src/insightpro.py into 3 skills"
+# The multi skill copies the ideate skill's vendored upstream tools into each author's workspace.
+cp "$S/ideate/scripts/web_search.py" "$S/ideate/scripts/library_client.py" "$S/multi/scripts/"
+chmod 755 src/insightpro.py $S/*/scripts/*.py
+echo "synced shared scripts into 4 skills"
