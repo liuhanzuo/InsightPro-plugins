@@ -7,6 +7,22 @@ their source papers (256k papers, 105k entries). This plugin lets a coding agent
 through the public, read-only InsightPro API at `https://insightpro-api.einsia.ai`. No API key and no
 local database are needed.
 
+## Install
+
+Claude Code:
+
+```text
+/plugin marketplace add liuhanzuo/InsightPro-plugins
+/plugin install insightpro@insightpro
+```
+
+Codex:
+
+```bash
+codex plugin marketplace add liuhanzuo/InsightPro-plugins
+codex plugin add insightpro@insightpro
+```
+
 ## Skills
 
 | Skill | Claude Code | What it does |

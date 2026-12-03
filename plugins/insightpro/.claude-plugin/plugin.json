@@ -6,6 +6,13 @@
     "name": "Einsia"
   },
   "homepage": "https://lab.einsia.ai/insightpro",
-  "repository": "https://github.com/Einsia/InsightPro",
-  "keywords": ["research", "literature", "idea generation", "autonomous research", "insights", "papers"]
+  "repository": "https://github.com/liuhanzuo/InsightPro-plugins",
+  "keywords": [
+    "research",
+    "literature",
+    "idea generation",
+    "autonomous research",
+    "insights",
+    "papers"
+  ]
 }

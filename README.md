@@ -8,12 +8,12 @@ See [plugins/insightpro/README.md](plugins/insightpro/README.md) for what the sk
 
 ## Install
 
-Replace `<owner>/<repo>` with wherever this repository is published (or use a local path).
+Repository: https://github.com/liuhanzuo/InsightPro-plugins
 
 **Claude Code** (inside a session, or as `claude plugin ...` in a shell):
 
 ```text
-/plugin marketplace add <owner>/<repo>
+/plugin marketplace add liuhanzuo/InsightPro-plugins
 /plugin install insightpro@insightpro
 ```
 
@@ -23,7 +23,7 @@ Skills: `/insightpro:find-domain`, `/insightpro:search`, `/insightpro:ideate`.
 **Codex**:
 
 ```bash
-codex plugin marketplace add <owner>/<repo>
+codex plugin marketplace add liuhanzuo/InsightPro-plugins
 codex plugin add insightpro@insightpro
 ```
 
