@@ -3,7 +3,7 @@
   "version": "0.1.0",
   "description": "InsightPro research knowledge for agents: find AI research domains by meaning, browse their distilled insights and open problems, look up source papers, and run the InsightPro single-agent ideation protocol to produce one novelty-checked research idea.",
   "author": {
-    "name": "Einsia"
+    "name": "liuhanzuo"
   },
   "license": "MIT",
   "homepage": "https://lab.einsia.ai/insightpro",
@@ -20,7 +20,7 @@
     "displayName": "InsightPro",
     "shortDescription": "Research domains, insights and problems for idea generation",
     "longDescription": "InsightPro condenses ten years of AI papers into 856 research domains, each with distilled insights (mechanisms and the conditions under which they hold) and open problems, linked to 256k source papers. Find the domain of a research question, browse what the literature knows, look up papers, or run the full InsightPro protocol to develop one novelty-checked research idea.",
-    "developerName": "Einsia",
+    "developerName": "liuhanzuo",
     "category": "Productivity",
     "capabilities": [
       "Read"
