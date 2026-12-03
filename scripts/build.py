@@ -35,7 +35,7 @@ TARGETS = {
     'agy': PLUGINS / 'agy' / 'insightpro',
     'codex': PLUGINS / 'codex' / 'insightpro',
     'claude-code': PLUGINS / 'claude-code' / 'insightpro',
-    'dsh': PLUGINS / 'dsh' / 'dsh-plugin-insightpro',
+    'dsh': PLUGINS / 'dsh' / 'insightpro',
 }
 
 MARKETPLACE_PATHS = (
@@ -398,13 +398,13 @@ def sync_marketplaces(root_dir=ROOT, plugins_root=PLUGINS, meta=None, mp_cfg=Non
     )
 
     # DSH Format 1 plugin market index (.dsh/plugin-market-index.json)
-    dsh_pkg_path = plugins_root / 'dsh' / 'dsh-plugin-insightpro' / 'package.json'
+    dsh_pkg_path = plugins_root / 'dsh' / 'insightpro' / 'package.json'
     dsh_pkg = json.loads(dsh_pkg_path.read_text(encoding='utf-8'))
     dsh_repo_dir = (
         dsh_pkg.get('repository', {}).get('directory')
         if isinstance(dsh_pkg.get('repository'), dict)
         else None
-    ) or 'plugins/dsh/dsh-plugin-insightpro'
+    ) or 'plugins/dsh/insightpro'
     dsh_engine = dsh_pkg.get('engines', {}).get('dsh')
     if not dsh_engine:
         raise ValueError(f'{dsh_pkg_path}: missing engines.dsh range')
@@ -476,18 +476,18 @@ def sync_marketplaces(root_dir=ROOT, plugins_root=PLUGINS, meta=None, mp_cfg=Non
 
 
 def pin_dsh_commit(config_path=MARKETPLACE_CONFIG_PATH):
-    """Pin `dshCommit` and `dshPublishTimestamp` to the latest clean commit touching `plugins/dsh/dsh-plugin-insightpro`."""
+    """Pin `dshCommit` and `dshPublishTimestamp` to the latest clean commit touching `plugins/dsh/insightpro`."""
     status = subprocess.check_output(
-        ['git', '-C', str(ROOT), 'status', '--porcelain', '--', 'plugins/dsh/dsh-plugin-insightpro'],
+        ['git', '-C', str(ROOT), 'status', '--porcelain', '--', 'plugins/dsh/insightpro'],
         text=True,
     ).strip()
     if status:
         raise RuntimeError(
-            'plugins/dsh/dsh-plugin-insightpro has uncommitted changes; commit them before running --pin-dsh-commit:\n'
+            'plugins/dsh/insightpro has uncommitted changes; commit them before running --pin-dsh-commit:\n'
             + status
         )
     out = subprocess.check_output(
-        ['git', '-C', str(ROOT), 'log', '-n', '1', '--format=%H:%ct', '--', 'plugins/dsh/dsh-plugin-insightpro'],
+        ['git', '-C', str(ROOT), 'log', '-n', '1', '--format=%H:%ct', '--', 'plugins/dsh/insightpro'],
         text=True,
     ).strip()
     if ':' not in out:

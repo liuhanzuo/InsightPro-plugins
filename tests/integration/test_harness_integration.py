@@ -141,7 +141,7 @@ class HarnessIntegrationTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             env = dict(os.environ, DSH_HOME=tmp, HOME=tmp)
             r_add = subprocess.run(
-                [DSH_BIN, 'plugin', '--profile', 'test-insightpro', 'add', str(PLUGINS / 'dsh' / 'dsh-plugin-insightpro')],
+                [DSH_BIN, 'plugin', '--profile', 'test-insightpro', 'add', str(PLUGINS / 'dsh' / 'insightpro')],
                 capture_output=True,
                 text=True,
                 env=env,
@@ -161,7 +161,7 @@ class HarnessIntegrationTests(unittest.TestCase):
 
     @unittest.skipUnless(NODE_BIN, 'node not installed')
     def test_dsh_cordis_skill_provider_runtime_contract(self):
-        bundle_js = (PLUGINS / 'dsh' / 'dsh-plugin-insightpro' / 'index.js').as_uri()
+        bundle_js = (PLUGINS / 'dsh' / 'insightpro' / 'index.js').as_uri()
         script = f"""
 import * as mod from {json.dumps(bundle_js)};
 let registeredFactory = null;
@@ -236,7 +236,7 @@ console.log(JSON.stringify({{ format: parsed.format, name: plugin.name, version:
         self.assertEqual(out['version'], expected_version)
         self.assertEqual(
             out['target']['spec'],
-            f'git+https://github.com/liuhanzuo/InsightPro-plugins.git#{mp_cfg["dshCommit"]}&path:/plugins/dsh/dsh-plugin-insightpro',
+            f'git+https://github.com/liuhanzuo/InsightPro-plugins.git#{mp_cfg["dshCommit"]}&path:/plugins/dsh/insightpro',
         )
 
     @unittest.skipUnless(
@@ -306,7 +306,7 @@ console.log(JSON.stringify({{ format: parsed.format, name: plugin.name, version:
                         '--profile',
                         'headless',
                         'add',
-                        str((PLUGINS / 'dsh' / 'dsh-plugin-insightpro').resolve()),
+                        str((PLUGINS / 'dsh' / 'insightpro').resolve()),
                     ],
                     env=dsh_env,
                     stdin=subprocess.DEVNULL,
