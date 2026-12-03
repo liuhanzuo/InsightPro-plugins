@@ -24,15 +24,16 @@ core/
     validation/validator.py        # 3-layer validation, version-bound certification & chronological review commit
     hooks.py                       # Shared PostToolUse hook evaluator with task ownership verification
     cli.py                         # Unified CLI exposing knowledge, web, task, evidence, worker-brief, validate, export
-  bin/insightpro_cli.py            # Executable CLI entrypoint
-  skills/insightpro/               # Soft Core skill & progressive-disclosure references/
-integrations/
-  agy/                             # Antigravity root manifest, PostToolUse hook, AGENTS.md rules
-  codex/                           # Codex .codex-plugin manifest & network-sandbox adapter notes
-  claude-code/                     # Claude Code .claude-plugin manifest & PostToolUse hook
-  dsh/                             # DeepSeek Harness zero-dep ESM Cordis bundle (reads skill_metadata.json)
-packaging/build.py                 # Deterministically builds plugins/ + source_tree_sha256 & syncs marketplaces
-plugins/                           # Ready-to-install per-harness bundles built by packaging/build.py
+    __main__.py                    # Enables `python3 -m insightpro_core`
+  insightpro_cli.py                # Executable CLI entrypoint
+  skills/insightpro/               # Soft Core SKILL.md, references/, and per-harness adapters/*.md
+plugins/                           # Ready-to-install harness bundles (host adapters live here; skills/ synced from core/)
+  agy/insightpro/                  # Antigravity root manifest, PostToolUse hook, AGENTS.md rules
+  codex/insightpro/                # Codex .codex-plugin manifest
+  claude-code/insightpro/          # Claude Code .claude-plugin manifest & PostToolUse hook
+  dsh/dsh-plugin-insightpro/       # DeepSeek Harness zero-dep ESM Cordis bundle (reads skill_metadata.json)
+scripts/build.py                   # Syncs core/ -> plugins/, computes source_tree_sha256, syncs marketplaces
+tests/                             # Organized into unit/, integration/, and helpers/
 ```
 
 ## 2. Task-Scoped State & Multi-Agent Concurrency

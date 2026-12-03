@@ -9,11 +9,10 @@ import sys
 import tempfile
 import unittest
 
-ROOT = Path(__file__).resolve().parent.parent
+ROOT = Path(__file__).resolve().parents[2]
 PLUGINS = ROOT / 'plugins'
-TESTS_DIR = Path(__file__).resolve().parent
-if str(TESTS_DIR) not in sys.path:
-    sys.path.insert(0, str(TESTS_DIR))
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
 
 
 def _resolve_cli(name, fallback=None):
@@ -168,7 +167,7 @@ console.log(JSON.stringify({{ listed, got }}));
         'set INSIGHTPRO_SIM_HARNESS=1 with codex, claude, and dsh installed for end-to-end simulation',
     )
     def test_codex_bridge_simulated_claude_and_dsh_sessions(self):
-        from sim_codex_bridge import DualProtocolBridge
+        from tests.helpers.sim_codex_bridge import DualProtocolBridge
 
         with DualProtocolBridge() as bridge:
             with tempfile.TemporaryDirectory() as ws:

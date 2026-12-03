@@ -7,7 +7,6 @@
   "files": [
     "index.js",
     "cordis.patch.yml",
-    "plugin-index.json",
     "skills",
     "README.md"
   ],

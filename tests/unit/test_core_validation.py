@@ -6,7 +6,7 @@ import sys
 import tempfile
 import unittest
 
-ROOT = Path(__file__).resolve().parent.parent
+ROOT = Path(__file__).resolve().parents[2]
 CORE = ROOT / 'core'
 if str(CORE) not in sys.path:
     sys.path.insert(0, str(CORE))
@@ -338,7 +338,7 @@ class ValidationTests(unittest.TestCase):
 
         # CLI save-idea and save-review must exit 1 with ok=False when validation fails
         import subprocess
-        cli = ROOT / 'core' / 'bin' / 'insightpro_cli.py'
+        cli = ROOT / 'core' / 'insightpro_cli.py'
         bad_file = self.root / 'bad_card.json'
         bad_file.write_text(json.dumps({'title': 'Only title'}), encoding='utf-8')
         p_idea = subprocess.run(

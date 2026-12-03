@@ -458,10 +458,7 @@ def _cmd_worker_brief(args):
         raise ValueError('worker-brief requires --task-dir or --task-id')
     store = TaskStore(getattr(args, 'tasks_root', None))
     core_parent = Path(__file__).resolve().parents[1]
-    if (core_parent / 'insightpro_cli.py').is_file():
-        cli_path = core_parent / 'insightpro_cli.py'
-    else:
-        cli_path = core_parent / 'bin' / 'insightpro_cli.py'
+    cli_path = core_parent / 'insightpro_cli.py'
     if (core_parent.parent / 'references').is_dir():
         refs_dir = core_parent.parent / 'references'
     else:
