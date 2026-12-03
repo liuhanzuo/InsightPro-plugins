@@ -218,13 +218,32 @@ def validate_generation(out_dir, n_cards):
     return cards
 
 
+def merge_peer_notes(data):
+    """Authors often write one note per card; fold several notes about the same peer into one entry."""
+    if not isinstance(data, dict) or not isinstance(data.get('peer_notes'), list):
+        return data
+    merged = {}
+    for note in data['peer_notes']:
+        if not isinstance(note, dict) or 'peer' not in note:
+            return data  # leave malformed input to the validator
+        row = merged.setdefault(note['peer'], {'peer': note['peer'], 'card_ids': [], 'assessment': [], 'suggestion': []})
+        row['card_ids'] += [i for i in (note.get('card_ids') or []) if i not in row['card_ids']]
+        for key in ('assessment', 'suggestion'):
+            if str(note.get(key, '')).strip():
+                row[key].append(str(note[key]).strip())
+    notes = [dict(r, assessment='\n\n'.join(r['assessment']), suggestion='\n\n'.join(r['suggestion']))
+             for r in merged.values()]
+    return dict(data, peer_notes=notes)
+
+
 def validate_discussion(data, author, pool, authors):
     if not isinstance(data, dict) or data.get('author') != author:
         raise ValueError(f'"author" must be "{author}"')
+    data = merge_peer_notes(data)
     notes = data.get('peer_notes') or []
     peers = set(authors) - {author}
-    if len(notes) != len(peers) or {n.get('peer') for n in notes if isinstance(n, dict)} != peers:
-        raise ValueError(f'peer_notes must cover each of the other {len(peers)} authors exactly once: {sorted(peers)}')
+    if {n.get('peer') for n in notes if isinstance(n, dict)} != peers:
+        raise ValueError(f'peer_notes must cover each of the other {len(peers)} authors: {sorted(peers)}')
     cards = {c['card_id']: c for c in pool}
     for note in notes:
         ids = note.get('card_ids') or []
@@ -630,7 +649,7 @@ class Run:
             out = self.work(author) / 'out' / 'debate' / ('DISCUSSION.json' if phase == 'discuss' else 'FINAL.json')
             data = read(out)
             (validate_discussion if phase == 'discuss' else validate_response)(data, author, pool, self.authors)
-            rows.append(data)
+            rows.append(merge_peer_notes(data) if phase == 'discuss' else data)
         if phase == 'discuss':
             freeze(self.root / 'discussions.json', rows)
             for author in self.authors:

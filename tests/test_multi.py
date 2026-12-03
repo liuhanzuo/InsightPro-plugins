@@ -204,8 +204,17 @@ class Validators(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'do not belong'):
             multi.validate_discussion(bad, 'author-01', self.pool, self.authors)
         bad = json.loads(json.dumps(good)); bad['peer_notes'].pop()
-        with self.assertRaisesRegex(ValueError, 'exactly once'):
+        with self.assertRaisesRegex(ValueError, 'cover each'):
             multi.validate_discussion(bad, 'author-01', self.pool, self.authors)
+        # one note per card is accepted and folded into one entry per peer
+        split = json.loads(json.dumps(good))
+        split['peer_notes'].append({'peer': 'author-02', 'card_ids': ['c-004'], 'assessment': 'b', 'suggestion': 't'})
+        multi.validate_discussion(split, 'author-01', self.pool, self.authors)
+        merged = multi.merge_peer_notes(split)['peer_notes']
+        self.assertEqual(len(merged), 2)
+        a2 = [n for n in merged if n['peer'] == 'author-02'][0]
+        self.assertEqual(a2['card_ids'], ['c-003', 'c-004'])
+        self.assertEqual(a2['assessment'], 'a\n\nb')
 
     def test_response(self):
         own = [c for c in self.pool if c['author'] == 'author-01']
