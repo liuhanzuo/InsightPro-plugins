@@ -15,7 +15,7 @@ HARNESSES = {
     'agy': PLUGINS / 'agy' / 'insightpro',
     'codex': PLUGINS / 'codex' / 'insightpro',
     'claude-code': PLUGINS / 'claude-code' / 'insightpro',
-    'dsh': PLUGINS / 'dsh' / 'dsh-plugin-insightpro',
+    'dsh': PLUGINS / 'dsh' / 'insightpro',
 }
 
 
@@ -139,7 +139,7 @@ class PackagingTests(unittest.TestCase):
         self.assertEqual(dsh_ver['version'], expected_version)
         self.assertEqual(dsh_ver['source']['type'], 'git')
         self.assertRegex(dsh_ver['source']['commit'], r'^[0-9a-f]{40}$')
-        self.assertEqual(dsh_ver['source']['path'], 'plugins/dsh/dsh-plugin-insightpro')
+        self.assertEqual(dsh_ver['source']['path'], 'plugins/dsh/insightpro')
         self.assertEqual(dsh_ver['engines']['dsh'], dsh_pkg['engines']['dsh'])
 
 

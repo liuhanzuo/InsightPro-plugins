@@ -15,7 +15,7 @@
   "repository": {
     "type": "git",
     "url": "git+https://github.com/liuhanzuo/InsightPro-plugins.git",
-    "directory": "plugins/dsh/dsh-plugin-insightpro"
+    "directory": "plugins/dsh/insightpro"
   },
   "keywords": [
     "research",

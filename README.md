@@ -7,7 +7,7 @@
 - **Antigravity (`agy`)** — `plugins/agy/insightpro`
 - **OpenAI Codex (`codex`)** — `plugins/codex/insightpro`
 - **Claude Code (`claude-code`)** — `plugins/claude-code/insightpro`
-- **DeepSeek Harness (`dsh`)** — `plugins/dsh/dsh-plugin-insightpro`
+- **DeepSeek Harness (`dsh`)** — `plugins/dsh/insightpro`
 
 It connects your active coding/research session to the public read-only [InsightPro](https://lab.einsia.ai/insightpro) research library (`https://insightpro-api.einsia.ai`, no API key required) plus public scholarly indexes (arXiv, OpenAlex, Crossref, DataCite, Semantic Scholar), while maintaining an immutable actor-sharded evidence ledger and 3-layer validation.
 
@@ -76,7 +76,7 @@ https://raw.githubusercontent.com/liuhanzuo/InsightPro-plugins/lchen/.dsh/plugin
 **Local profile install**: Install the Cordis ESM bundle directly into an active DSH profile (`--profile <name>`, e.g. `tui` or `headless`):
 
 ```bash
-dsh plugin --profile tui add ./plugins/dsh/dsh-plugin-insightpro
+dsh plugin --profile tui add ./plugins/dsh/insightpro
 ```
 
 Verify registration via `dsh --profile tui --dump-config`. The bundle registers a zero-dependency Cordis `SkillProvider` (`dsh-insightpro`) exposing the skill and resolved `cli_path` / `references_dir`.
@@ -124,7 +124,7 @@ plugins/
   agy/insightpro/                  # AGY adapter (plugin.json, hooks/, rules/) + synced Core skill
   codex/insightpro/                # Codex adapter (.codex-plugin/plugin.json) + synced Core skill
   claude-code/insightpro/          # Claude Code adapter (.claude-plugin/plugin.json, hooks/) + synced Core skill
-  dsh/dsh-plugin-insightpro/       # DeepSeek Harness zero-dep Cordis ESM SkillProvider + synced Core skill
+  dsh/insightpro/                  # DeepSeek Harness zero-dep Cordis ESM SkillProvider (`dsh-plugin-insightpro`) + synced Core skill
 scripts/
   build.py                         # Syncs core/ into plugins/ in-place & updates all marketplaces (--check, --pin-dsh-commit)
   marketplace_config.json          # Git ref & pinned DSH bundle commit/timestamp for marketplace indexes

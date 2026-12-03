@@ -42,7 +42,7 @@
       "homepage": "https://lab.einsia.ai/insightpro",
       "repository": {
         "url": "https://github.com/liuhanzuo/InsightPro-plugins",
-        "directory": "plugins/dsh/dsh-plugin-insightpro"
+        "directory": "plugins/dsh/insightpro"
       },
       "metadata": {
         "category": "research",
@@ -66,7 +66,7 @@
             "type": "git",
             "url": "https://github.com/liuhanzuo/InsightPro-plugins",
             "commit": "4f07c8eb630a9d93b472137c882f6dc54ea60962",
-            "path": "plugins/dsh/dsh-plugin-insightpro"
+            "path": "plugins/dsh/insightpro"
           },
           "engines": {
             "dsh": ">=0.2.0-rc.1 <0.3.0"

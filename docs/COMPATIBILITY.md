@@ -10,7 +10,7 @@ integration mechanics, and verification status across all four supported agent h
 | **Antigravity (`agy`)** | `1.5.23` | `plugins/agy/insightpro` | Root `plugin.json` + `hooks.json` + `.agents/plugins.json` + `.antigravity-plugin/marketplace.json` | `PostToolUse` hook (`write_file\|edit_file`) + scoped `rules/AGENTS.md` |
 | **OpenAI Codex (`codex`)** | `codex-cli 0.172.0` | `plugins/codex/insightpro` | `.codex-plugin/plugin.json` + `.agents/plugins/marketplace.json` | Explicit CLI validation (public plugins omit automatic hooks) |
 | **Claude Code (`claude-code`)** | `2.1.335` | `plugins/claude-code/insightpro` | `.claude-plugin/plugin.json` + `.claude-plugin/marketplace.json` | `PostToolUse` hook (`Write\|Edit`, `${CLAUDE_PLUGIN_ROOT}`) |
-| **DeepSeek Harness (`dsh`)** | `0.2.2-rc.5` | `plugins/dsh/dsh-plugin-insightpro` | `package.json` (`dsh.manifestVersion: 1`, `dsh.bundle.patch`), `cordis.patch.yml`, `index.js`, `.dsh/plugin-market-index.json` | Zero-dep ESM Cordis `SkillProvider` (`rank: 600` default) |
+| **DeepSeek Harness (`dsh`)** | `0.2.2-rc.5` | `plugins/dsh/insightpro` | `package.json` (`dsh-plugin-insightpro`, `dsh.manifestVersion: 1`, `dsh.bundle.patch`), `cordis.patch.yml`, `index.js`, `.dsh/plugin-market-index.json` | Zero-dep ESM Cordis `SkillProvider` (`rank: 600` default) |
 
 All four bundles ship Python 3.9+ stdlib Core (`insightpro_core/`, `schemas/`, `insightpro_cli.py`),
 contain **zero** third-party Python/Node runtime dependencies, **zero** custom `agents/*.md` profiles,
@@ -52,7 +52,7 @@ and **zero** nested CLI orchestrators (`claude -p`, `codex exec`, etc.).
   ```
 - **DSH**:
   ```bash
-  dsh plugin --profile tui add ./plugins/dsh/dsh-plugin-insightpro
+  dsh plugin --profile tui add ./plugins/dsh/insightpro
   dsh --profile tui --dump-config
   # Or add remote Format 1 index URL in Discover (with experimental plugin-market bundle enabled):
   # https://raw.githubusercontent.com/liuhanzuo/InsightPro-plugins/lchen/.dsh/plugin-market-index.json

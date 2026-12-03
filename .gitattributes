@@ -1,4 +1,4 @@
 plugins/**/skills/insightpro/** linguist-generated=true
 plugins/**/LICENSE linguist-generated=true
-plugins/dsh/dsh-plugin-insightpro/README.md linguist-generated=true
+plugins/dsh/insightpro/README.md linguist-generated=true
 .antigravity-plugin/dist/*.zip binary linguist-generated=true

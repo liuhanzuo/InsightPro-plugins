@@ -31,7 +31,7 @@ plugins/                           # Ready-to-install harness bundles (host adap
   agy/insightpro/                  # Antigravity root manifest, PostToolUse hook, AGENTS.md rules
   codex/insightpro/                # Codex .codex-plugin manifest
   claude-code/insightpro/          # Claude Code .claude-plugin manifest & PostToolUse hook
-  dsh/dsh-plugin-insightpro/       # DeepSeek Harness zero-dep ESM Cordis bundle (reads skill_metadata.json)
+  dsh/insightpro/                  # DeepSeek Harness zero-dep ESM Cordis bundle (`dsh-plugin-insightpro`)
 scripts/
   build.py                         # Syncs core/ -> plugins/, computes source_tree_sha256, syncs all 4 marketplaces
   marketplace_config.json          # Branch/ref + pinned DSH bundle commit/timestamp (kept outside core/ hash)
