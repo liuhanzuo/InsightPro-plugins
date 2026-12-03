@@ -1,0 +1,130 @@
+# InsightPro Native Plugins
+
+**Harness-agnostic Core · Harness-native Execution** (`v0.3.0`)
+
+`InsightPro-plugins` provides one shared scientific **Core** (Python 3.9+ standard library only, zero third-party dependencies, no nested agent orchestrators) packaged with thin host-native **Adapters** for:
+
+- **Antigravity (`agy`)** — `plugins/agy/insightpro`
+- **OpenAI Codex (`codex`)** — `plugins/codex/insightpro`
+- **Claude Code (`claude-code`)** — `plugins/claude-code/insightpro`
+- **DeepSeek Harness (`dsh`)** — `plugins/dsh/dsh-plugin-insightpro`
+
+It connects your active coding/research session to the public read-only [InsightPro](https://lab.einsia.ai/insightpro) research library (`https://insightpro-api.einsia.ai`, no API key required) plus public scholarly indexes (arXiv, OpenAlex, Crossref, DataCite, Semantic Scholar), while maintaining an immutable actor-sharded evidence ledger and 3-layer validation.
+
+---
+
+## Install & Quickstart
+
+Repository: `https://github.com/liuhanzuo/InsightPro-plugins` (branch `lchen` for v0.3.0 development).
+
+### Antigravity (`agy`)
+
+Validate or load the local package directly:
+
+```bash
+agy plugin validate ./plugins/agy/insightpro --strict --json
+```
+
+Copy or link `plugins/agy/insightpro` into your workspace `.agents/plugins/insightpro` (or user plugin dir). Includes `SKILL.md`, `hooks.json` (`PostToolUse` artifact validation), and InsightPro-scoped `rules/AGENTS.md`.
+
+### OpenAI Codex (`codex`)
+
+From a repo checkout (or add GitHub marketplace):
+
+```bash
+codex plugin marketplace add .
+codex plugin add insightpro@insightpro
+```
+
+InsightPro API and public web lookups require outbound HTTPS (`https://insightpro-api.einsia.ai`, arXiv, OpenAlex, Crossref, DataCite). Enable network access when running inside a write sandbox:
+
+```bash
+codex exec --sandbox workspace-write -c sandbox_workspace_write.network_access=true "..."
+```
+
+### Claude Code (`claude-code`)
+
+Inside a Claude Code session or shell:
+
+```bash
+claude plugin marketplace add liuhanzuo/InsightPro-plugins
+claude plugin install insightpro@insightpro
+```
+
+Or try directly without installing:
+
+```bash
+claude --plugin-dir ./plugins/claude-code/insightpro
+```
+
+### DeepSeek Harness (`dsh`)
+
+Install the Cordis ESM bundle locally into an active DSH profile (`--profile <name>`, e.g. `tui` or `headless`):
+
+```bash
+dsh plugin --profile tui add ./plugins/dsh/dsh-plugin-insightpro
+```
+
+Verify registration via `dsh --profile tui --dump-config`. The bundle registers a zero-dependency Cordis `SkillProvider` (`dsh-insightpro`) exposing the skill and resolved `cli_path` / `references_dir`.
+
+---
+
+## Single-Agent vs. Native Multi-Agent Workflows
+
+InsightPro adapts to how you invoke the host harness without taking over your session, model, permissions, or quota:
+
+1. **Direct Lookup**: Domain discovery (`domains`), mechanism/problem inspection (`semantic`, `search`, `entry`), and paper lookup (`paper`, `papers`) answer directly from verified outputs—no Idea Card boilerplate or export is forced.
+2. **Single-Session / Strict Single Ideation**: Initialize a workspace with `init-task`, run 3-checkpoint API + public literature cross-checks (`web-search`, `web-citing`, `web-fetch`), save Idea Cards (`save-idea`), run 3-layer deterministic checks (`validate`), and export (`export`).
+3. **Harness-Native Multi-Agent**: Use AGY `/swarm` / `/teamwork` / `invoke_subagent`, Codex `spawn_agent`, Claude `Agent` / Agent Teams, or DSH `subagent` / `workflow` / Team mode. Coordinators build self-contained child prompts with `worker-brief`:
+   - `--access shared-write`: Workers sharing writable storage log directly into isolated `evidence/shards/<actor>.jsonl` shards and locked `ideas/<id>/vNNN.json` versions.
+   - `--access return-only`: Read-only or isolated-worktree workers run queries read-only and return structured JSON findings/drafts via native messaging for the parent coordinator to persist with `--actor` attribution and validate.
+
+---
+
+## Validation Tiers & Guarantees
+
+Running `insightpro_cli.py validate` evaluates three deterministic layers against `.insightpro/tasks/<task_id>/`:
+
+- **Layer 1 (Schema & Invariants)**: Validates Draft 2020-12 JSON Schemas (`core/schemas/*.schema.json`), `>= 3` distinct `previous_work` entries, `novelty_check` fields, and chronological `retain`/`revise`/`withdraw`/`selection` review invariants.
+- **Layer 2 (Evidence Integrity)**: Checks same-origin API responses and public HTTPS/redirect policies, recomputes SHA-256 digests on every referenced immutable snapshot, verifies cited InsightPro entry IDs (`-P...` / `-I...`) against verified task evidence, and classifies external `previous_work` as `captured`, `cited_only`, or `unverifiable`.
+- **Layer 3 (Status Synthesis)**:
+  - `verified`: 0 errors, `logging_enabled=true`, verified InsightPro problem + insight IDs, all prior works backed by captured snapshots, captured public web evidence + `novelty_check` web fields present, 0 retrieval failures, no waived requirements.
+  - `partial`: Structurally valid, but some works are `cited_only`, web cross-checks were skipped/unlogged, `--allow-missing-entry-ids` was waived, or upstream retrieval errors occurred.
+  - `unverified`: Validation failed, `--no-log` was set, `clean-task --evidence-only` cleared evidence, or no task ledger exists.
+
+**Important scope disclaimer**: Passing `validate` checks structural schema and immutable evidence bindings only—it does not establish scientific novelty or experimental correctness. Every validated result is bound to a specific `(idea_id, version, content_sha256, evidence_generation, policy)`.
+
+---
+
+## Repository Layout & Development
+
+```text
+core/
+  VERSION                          # Canonical Core & adapter version (0.3.0)
+  metadata.json                    # Single source of truth for discovery metadata
+  schemas/                         # Draft 2020-12 JSON Schemas
+  insightpro_core/                 # Python 3.9+ stdlib Core (client, web, ledger, store, schema, validator, cli, hooks)
+  bin/insightpro_cli.py            # CLI entrypoint
+  skills/insightpro/               # Shared Soft Core SKILL.md + references/
+integrations/
+  agy/                             # Antigravity manifest, PostToolUse hook, AGENTS.md
+  codex/                           # Codex manifest & adapter notes
+  claude-code/                     # Claude Code manifest & PostToolUse hook
+  dsh/                             # DeepSeek Harness zero-dep Cordis ESM SkillProvider
+packaging/build.py                 # Builds plugins/ deterministically & syncs marketplaces (--check supported)
+plugins/                           # Ready-to-install per-harness bundles built by packaging/build.py
+docs/
+  ARCHITECTURE.md                  # Internal architecture & state invariants
+  COMPATIBILITY.md                 # Per-harness test matrix, versions, and honest boundaries
+tests/                             # Unit, concurrency, security, packaging, hook & harness integration tests
+```
+
+Rebuild and test locally:
+
+```bash
+python3 packaging/build.py
+python3 packaging/build.py --check
+INSIGHTPRO_LIVE=1 python3 -m unittest discover -s tests -v
+```
+
+See [ARCHITECTURE.md](docs/ARCHITECTURE.md) and [COMPATIBILITY.md](docs/COMPATIBILITY.md) for full details. License: [MIT](LICENSE).

@@ -1,0 +1,29 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "InsightPro Task",
+  "type": "object",
+  "required": ["task_id", "question", "mode", "knowledge_mode", "core_version", "schema_version", "logging_enabled", "created_at"],
+  "properties": {
+    "task_format": { "type": "string", "const": "insightpro.task.v1" },
+    "task_id": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,95}$" },
+    "question": { "type": "string", "minLength": 1 },
+    "scope": { "type": "string" },
+    "mode": { "type": "string", "enum": ["strict_single", "native_research", "native_multi"] },
+    "requested_mode": { "type": "string", "enum": ["strict_single", "native_research", "native_multi"] },
+    "host_enforcement": { "type": "string" },
+    "knowledge_mode": { "type": "string", "enum": ["api", "full"] },
+    "primary_domain": { "type": ["string", "null"] },
+    "cross_domains": { "type": "array", "items": { "type": "string" } },
+    "harness": { "type": ["string", "null"] },
+    "model": { "type": ["string", "null"] },
+    "api_base_url": { "type": "string" },
+    "logging_enabled": { "type": "boolean" },
+    "evidence_generation": { "type": "integer", "minimum": 1 },
+    "evidence_cleared_at": { "type": ["string", "null"] },
+    "core_version": { "type": "string" },
+    "schema_version": { "type": "string" },
+    "created_at": { "type": "string" },
+    "updated_at": { "type": "string" }
+  },
+  "additionalProperties": true
+}

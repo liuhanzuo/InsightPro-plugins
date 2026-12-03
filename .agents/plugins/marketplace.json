@@ -8,7 +8,7 @@
       "name": "insightpro",
       "source": {
         "source": "local",
-        "path": "./plugins/insightpro"
+        "path": "./plugins/codex/insightpro"
       },
       "policy": {
         "installation": "AVAILABLE",
