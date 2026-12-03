@@ -1,0 +1,16 @@
+{
+  "name": "insightpro",
+  "owner": {
+    "name": "Einsia"
+  },
+  "metadata": {
+    "description": "InsightPro research knowledge plugins"
+  },
+  "plugins": [
+    {
+      "name": "insightpro",
+      "source": "./plugins/insightpro",
+      "description": "Find AI research domains by meaning, browse distilled insights and problems, look up papers, and run the InsightPro ideation protocol."
+    }
+  ]
+}

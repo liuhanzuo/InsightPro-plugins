@@ -1,0 +1,20 @@
+{
+  "name": "insightpro",
+  "interface": {
+    "displayName": "InsightPro"
+  },
+  "plugins": [
+    {
+      "name": "insightpro",
+      "source": {
+        "source": "local",
+        "path": "./plugins/insightpro"
+      },
+      "policy": {
+        "installation": "AVAILABLE",
+        "authentication": "ON_INSTALL"
+      },
+      "category": "Productivity"
+    }
+  ]
+}

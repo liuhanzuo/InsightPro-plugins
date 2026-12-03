@@ -1,0 +1,58 @@
+# InsightPro plugin marketplace (Claude Code + Codex)
+
+One plugin, `insightpro`, packaged for both Claude Code and OpenAI Codex. It gives an agent the
+[InsightPro](https://lab.einsia.ai/insightpro) research library (856 AI research domains, 105k
+distilled insights and problems, 256k source papers) through the public read-only API at
+`https://insightpro-api.einsia.ai`, plus the InsightPro single-agent ideation protocol.
+See [plugins/insightpro/README.md](plugins/insightpro/README.md) for what the skills do.
+
+## Install
+
+Replace `<owner>/<repo>` with wherever this repository is published (or use a local path).
+
+**Claude Code** (inside a session, or as `claude plugin ...` in a shell):
+
+```text
+/plugin marketplace add <owner>/<repo>
+/plugin install insightpro@insightpro
+```
+
+To try it without installing: `claude --plugin-dir ./plugins/insightpro`.
+Skills: `/insightpro:find-domain`, `/insightpro:search`, `/insightpro:ideate`.
+
+**Codex**:
+
+```bash
+codex plugin marketplace add <owner>/<repo>
+codex plugin add insightpro@insightpro
+```
+
+The skills call the API over HTTPS, so allow network access in Codex's sandbox for these tasks
+(for example `--sandbox workspace-write -c sandbox_workspace_write.network_access=true`).
+
+## Layout
+
+```text
+.claude-plugin/marketplace.json     Claude Code marketplace
+.agents/plugins/marketplace.json    Codex marketplace
+plugins/insightpro/
+  .claude-plugin/plugin.json        Claude Code manifest
+  .codex-plugin/plugin.json         Codex manifest
+  skills/find-domain/               find domains by meaning, preview insights and problems
+  skills/search/                    entries and papers by meaning, term, entry id, paper id or arXiv id
+  skills/ideate/                    full research run -> IDEAS.json, IDEA.md, SEARCH_LOG.md
+src/insightpro.py                   canonical client, copied into each skill by tools/sync_client.sh
+tools/build_research_prompt.py      derives skills/ideate/references/research_prompt.md from the demo prompt
+tests/test_plugin.py                layout and client checks (INSIGHTPRO_LIVE=1 adds live API checks)
+```
+
+## Development
+
+```bash
+sh tools/sync_client.sh                 # after editing src/insightpro.py
+python3 tools/build_research_prompt.py  # after updating tools/research_prompt.source.md
+INSIGHTPRO_LIVE=1 python3 -m unittest discover -s tests -v
+claude plugin validate plugins/insightpro && claude plugin validate .
+```
+
+Bump `version` in both plugin manifests for every release; installed copies only update when it changes.

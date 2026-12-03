@@ -1,0 +1,11 @@
+{
+  "name": "insightpro",
+  "version": "0.1.0",
+  "description": "InsightPro research knowledge for agents: find AI research domains by meaning, browse their distilled insights and open problems, look up source papers, and run the InsightPro single-agent ideation protocol to produce one novelty-checked research idea.",
+  "author": {
+    "name": "Einsia"
+  },
+  "homepage": "https://lab.einsia.ai/insightpro",
+  "repository": "https://github.com/Einsia/InsightPro",
+  "keywords": ["research", "literature", "idea generation", "autonomous research", "insights", "papers"]
+}
