@@ -256,14 +256,28 @@ def validate_selection(data, active_ids):
 
 # ---------------------------------------------------------------- engines
 
-def child_env(extra):
-    env = dict(os.environ)
-    # Allow a nested Claude Code process when started from inside a Claude Code session.
-    for key in ('CLAUDECODE', 'CLAUDE_CODE_ENTRYPOINT', 'CLAUDE_CODE_SESSION_ID', 'CLAUDE_CODE_SSE_PORT'):
-        env.pop(key, None)
+HOST_PREFIXES = ('CLAUDE_CODE_', 'CLAUDE_AGENT_SDK_', 'CLAUDE_SSH_', 'CLAUDE_CHROME_')
+HOST_KEYS = ('CLAUDECODE', 'CLAUDE_PID', 'CLAUDE_EFFORT')
+
+
+def child_env(extra, opts=None):
+    """Environment for an agent process.
+
+    Variables that belong to the session this orchestrator was started from (Claude Code host / desktop app
+    settings, session ids) are removed so the child CLI uses its own login or the credentials given with
+    --env / --secret-env. Inside a Claude Code host, inherited ANTHROPIC_* settings point at the host's own
+    gateway and are removed too. Secret values are read from files at run time and never logged or saved.
+    """
+    opts = opts or {}
+    inside_host = any(k in os.environ for k in ('CLAUDE_CODE_ENTRYPOINT', 'CLAUDE_CODE_PROVIDER_MANAGED_BY_HOST'))
+    env = {k: v for k, v in os.environ.items()
+           if k not in HOST_KEYS and not k.startswith(HOST_PREFIXES)
+           and not (inside_host and k.startswith('ANTHROPIC_'))}
+    env.update(opts.get('env') or {})
+    for key, path in (opts.get('secret_env') or {}).items():
+        env[key] = Path(path).expanduser().read_text(encoding='utf-8').strip()
     env.update(extra)
     return env
-
 
 def stream_process(cmd, prompt, cwd, env, logf, timeout):
     """Run cmd with prompt on stdin, copying stdout to logf line by line. Returns (code, stdout, timed_out)."""
@@ -297,8 +311,10 @@ def stream_process(cmd, prompt, cwd, env, logf, timeout):
 class ClaudeEngine:
     name = 'claude'
 
-    def __init__(self, cfg):
+    def __init__(self, cfg, root=None):
         e = cfg['engine_options']
+        self.opts = e
+        self.config_dir = (Path(root) / '.agent-config' / 'claude') if (root and e.get('isolate_config')) else None
         self.bin = e.get('bin') or shutil.which('claude') or 'claude'
         self.model, self.effort, self.budget = e.get('model'), e.get('effort'), e.get('max_budget_usd')
         self.mode = e.get('permission_mode') or 'acceptEdits'
@@ -321,11 +337,14 @@ class ClaudeEngine:
         cmd += ['--resume', session] if resume else ['--session-id', session]
         extra = {'BASH_DEFAULT_TIMEOUT_MS': '1800000', 'BASH_MAX_TIMEOUT_MS': '3600000',
                  'CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS': '0', **env}
+        if self.config_dir:
+            self.config_dir.mkdir(parents=True, exist_ok=True)
+            extra['CLAUDE_CONFIG_DIR'] = str(self.config_dir)
         with open(log_path, 'a', encoding='utf-8') as logf:
             logf.write(f'\n[{now()}] $ claude -p ... ({"resume " + session if resume else "new " + session})\n')
             logf.flush()
             try:
-                code, stdout, timed_out = stream_process(cmd, prompt, cwd, child_env(extra), logf, timeout)
+                code, stdout, timed_out = stream_process(cmd, prompt, cwd, child_env(extra, self.opts), logf, timeout)
             except OSError as exc:
                 return {'ok': False, 'session': session, 'error': f'cannot start {self.bin}: {exc}'}
         if timed_out:
@@ -348,8 +367,9 @@ class ClaudeEngine:
 class CodexEngine:
     name = 'codex'
 
-    def __init__(self, cfg):
+    def __init__(self, cfg, root=None):
         e = cfg['engine_options']
+        self.opts = e
         self.bin = e.get('bin') or shutil.which('codex') or 'codex'
         self.model, self.effort = e.get('model'), e.get('effort')
 
@@ -369,7 +389,7 @@ class CodexEngine:
             logf.write(f'\n[{now()}] $ codex exec ... {"resume " + session if resume else "(new thread)"}\n')
             logf.flush()
             try:
-                code, stdout, timed_out = stream_process(cmd, prompt, cwd, child_env(env), logf, timeout)
+                code, stdout, timed_out = stream_process(cmd, prompt, cwd, child_env(env, self.opts), logf, timeout)
             except OSError as exc:
                 return {'ok': False, 'session': session, 'error': f'cannot start {self.bin}: {exc}'}
         if timed_out:
@@ -398,7 +418,7 @@ class FakeEngine:
     """Deterministic stand-in used by the tests: writes valid outputs without calling a model."""
     name = 'fake'
 
-    def __init__(self, cfg):
+    def __init__(self, cfg, root=None):
         self.fail_once = set(filter(None, os.environ.get('INSIGHTPRO_FAKE_FAIL_ONCE', '').split(',')))
         self.crash = set(filter(None, os.environ.get('INSIGHTPRO_FAKE_CRASH', '').split(',')))
         self.seen = set()
@@ -479,7 +499,7 @@ class Run:
         self.root = Path(root).resolve()
         self.cfg = read(self.root / 'config.json')
         self.authors = authors_of(self.cfg)
-        self.engine = ENGINES[self.cfg['engine']](self.cfg)
+        self.engine = ENGINES[self.cfg['engine']](self.cfg, self.root)
         self.state = read(self.root / 'state.json', {'status': 'new', 'stages': {}, 'authors': {}, 'selector': {}})
 
     # paths
@@ -717,6 +737,20 @@ def detach(args_list, root):
     print(json.dumps({'run_dir': str(root), 'pid': proc.pid, 'status': f'python3 {__file__} status --run-dir {root}'}))
 
 
+def pairs(items, flag):
+    out = {}
+    for item in items:
+        key, sep, value = item.partition('=')
+        if not sep or not key:
+            raise SystemExit(f'--{flag} expects KEY=VALUE, got {item!r}')
+        out[key] = value
+    if flag == 'secret-env':
+        for key, path in out.items():
+            if not Path(path).expanduser().is_file():
+                raise SystemExit(f'--secret-env {key}: file not found: {path}')
+    return out
+
+
 def cmd_start(a):
     engine = a.engine or detect_engine()
     root = Path(a.run_dir or Path.cwd() / 'insightpro_runs' /
@@ -737,7 +771,9 @@ def cmd_start(a):
            'turn_timeout_hours': a.turn_timeout_hours, 'date': datetime.now().strftime('%Y-%m-%d'),
            'created': now(), 'api': API, 'protocol': 'InsightPro multi-api, web version (plugin)',
            'engine_options': {'bin': a.bin, 'model': a.model, 'effort': a.effort, 'max_budget_usd': a.max_budget_usd,
-                              'permission_mode': a.permission_mode}}
+                              'permission_mode': a.permission_mode, 'env': pairs(a.env, 'env'),
+                              'secret_env': pairs(a.secret_env, 'secret-env'),
+                              'isolate_config': a.isolate_claude_config}}
     save(root / 'config.json', cfg)
     print(f'run folder: {root}', flush=True)
     if a.detach:
@@ -804,6 +840,13 @@ def main(argv=None):
     s.add_argument('--max-budget-usd', type=float, help='Claude only: budget per agent turn')
     s.add_argument('--permission-mode', help='Claude only (default acceptEdits; tools are pre-approved)')
     s.add_argument('--bin', help='path of the claude / codex executable')
+    s.add_argument('--env', action='append', default=[], metavar='KEY=VALUE',
+                   help='extra environment for agent processes (e.g. ANTHROPIC_BASE_URL=...); repeatable')
+    s.add_argument('--secret-env', action='append', default=[], metavar='KEY=FILE',
+                   help='set KEY from the contents of FILE at run time (only the path is stored); repeatable')
+    s.add_argument('--isolate-claude-config', action='store_true',
+                   help='Claude only: give agent sessions their own config dir (no user hooks/plugins; '
+                        'needs credentials through --env/--secret-env)')
     s.add_argument('--turn-timeout-hours', type=float, default=4.0)
     s.add_argument('--run-dir', help='default: ./insightpro_runs/<date>-multi-<slug>')
     s.add_argument('--detach', action='store_true', help='run in the background and return immediately')

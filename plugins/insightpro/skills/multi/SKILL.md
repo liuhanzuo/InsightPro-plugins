@@ -39,6 +39,13 @@ attempts). The orchestrator calls the agent CLI itself (`claude -p` or `codex ex
    - In Claude Code use `--engine claude`. It needs the `claude` CLI on PATH and logged in (if the CLI
      lives elsewhere, pass `--bin <path>`). Author sessions run with these tools pre-approved: Bash,
      Read, Write, Edit, Glob, Grep, WebSearch, WebFetch, TodoWrite. Subagent tools are denied.
+     Settings that belong to the current Claude Code session (desktop-app host variables, its gateway)
+     are not passed to the authors. To use an API key or a gateway instead of the CLI login, pass
+     `--env ANTHROPIC_BASE_URL=<url> --secret-env ANTHROPIC_API_KEY=<file holding the key>`
+     (only the file path is stored; never put a key on the command line) and usually
+     `--isolate-claude-config` so the authors do not load the user's hooks and plugins. If the gateway
+     lacks the small model, also pass `--env ANTHROPIC_DEFAULT_HAIKU_MODEL=<main model>
+     --env ANTHROPIC_SMALL_FAST_MODEL=<main model>`.
    - In Codex use `--engine codex`. Each author turn runs `codex exec` with `workspace-write`, network
      access and live web search. Starting it from inside Codex's own sandbox usually fails (the child
      needs network and must write `~/.codex`), so either run this step with full access approved, or

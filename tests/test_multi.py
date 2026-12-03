@@ -195,7 +195,11 @@ argv = sys.argv[1:]
 prompt = sys.stdin.read()
 with open(os.environ['STUB_LOG'], 'a') as f:
     f.write(json.dumps({'argv': argv, 'cwd': os.getcwd(), 'prompt_head': prompt[:40],
-                        'claudecode': os.environ.get('CLAUDECODE')}) + '\n')
+                        'claudecode': os.environ.get('CLAUDECODE'),
+                        'host_session': os.environ.get('CLAUDE_CODE_SESSION_ID'),
+                        'base_url': os.environ.get('ANTHROPIC_BASE_URL'),
+                        'has_key': os.environ.get('ANTHROPIC_API_KEY') == 'sk-test-secret',
+                        'config_dir': os.environ.get('CLAUDE_CONFIG_DIR')}) + '\n')
 if os.path.basename(sys.argv[0]) == 'claude':
     sid = argv[argv.index('--session-id') + 1] if '--session-id' in argv else argv[argv.index('--resume') + 1]
     print(json.dumps({'type': 'result', 'is_error': False, 'session_id': sid, 'total_cost_usd': 0.5, 'result': 'done'}))
@@ -217,10 +221,14 @@ class Engines(unittest.TestCase):
         self.log = d / 'calls.jsonl'
         os.environ['STUB_LOG'] = str(self.log)
         os.environ['CLAUDECODE'] = '1'
+        os.environ['CLAUDE_CODE_SESSION_ID'] = 'host-session'
+        os.environ['CLAUDE_CODE_ENTRYPOINT'] = 'desktop'
+        os.environ['ANTHROPIC_BASE_URL'] = 'http://host-proxy'
         self.d = d
 
     def tearDown(self):
-        os.environ.pop('STUB_LOG', None); os.environ.pop('CLAUDECODE', None)
+        for k in ('STUB_LOG', 'CLAUDECODE', 'CLAUDE_CODE_SESSION_ID', 'CLAUDE_CODE_ENTRYPOINT', 'ANTHROPIC_BASE_URL'):
+            os.environ.pop(k, None)
         self.tmp.cleanup()
 
     def calls(self):
@@ -245,7 +253,36 @@ class Engines(unittest.TestCase):
         self.assertIn('Agent', a[a.index('--disallowedTools'):])
         self.assertIn('WebSearch', a[a.index('--allowedTools'):a.index('--disallowedTools')])
         self.assertIsNone(first['claudecode'], 'CLAUDECODE must be removed for the nested CLI')
+        self.assertIsNone(first['host_session'])
+        self.assertIsNone(first['base_url'], 'the host gateway must not leak into the child')
         self.assertEqual(first['prompt_head'], 'generate prompt')
+
+    def test_claude_credentials_and_isolation(self):
+        key = self.d / 'key'
+        key.write_text('sk-test-secret\n')
+        opts = {'bin': str(self.d / 'claude'), 'env': {'ANTHROPIC_BASE_URL': 'https://gw.example'},
+                'secret_env': {'ANTHROPIC_API_KEY': str(key)}, 'isolate_config': True}
+        eng = multi.ClaudeEngine({'engine_options': opts}, root=self.d / 'run')
+        self.assertTrue(eng.run('p', self.d, eng.new_session(), False, {}, self.d / 'l.log', 30)['ok'])
+        call = self.calls()[0]
+        self.assertEqual(call['base_url'], 'https://gw.example')
+        self.assertTrue(call['has_key'])
+        self.assertEqual(call['config_dir'], str(self.d / 'run' / '.agent-config' / 'claude'))
+        self.assertNotIn('sk-test-secret', (self.d / 'l.log').read_text())
+
+    def test_secret_value_not_stored(self):
+        key = self.d / 'key'
+        key.write_text('sk-test-secret')
+        run = self.d / 'r'
+        r = run_cli('start', '--question', QUESTION, *DOMAIN, '--engine', 'fake', '--authors', '3', '--cards', '2',
+                    '--run-dir', str(run), '--secret-env', f'ANTHROPIC_API_KEY={key}', '--env', 'A=B')
+        self.assertEqual(r.returncode, 0, r.stderr)
+        cfg = (run / 'config.json').read_text()
+        self.assertNotIn('sk-test-secret', cfg)
+        self.assertIn(str(key), cfg)
+        for p in run.rglob('*'):
+            if p.is_file():
+                p.chmod(0o644)
 
     def test_codex_commands(self):
         eng = multi.CodexEngine({'engine_options': {'bin': str(self.d / 'codex'), 'model': 'gpt-x', 'effort': 'low'}})
