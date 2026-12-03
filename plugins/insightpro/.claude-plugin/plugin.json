@@ -5,6 +5,7 @@
   "author": {
     "name": "Einsia"
   },
+  "license": "MIT",
   "homepage": "https://lab.einsia.ai/insightpro",
   "repository": "https://github.com/liuhanzuo/InsightPro-plugins",
   "keywords": [

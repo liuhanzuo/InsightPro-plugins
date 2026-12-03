@@ -56,3 +56,7 @@ claude plugin validate plugins/insightpro && claude plugin validate .
 ```
 
 Bump `version` in both plugin manifests for every release; installed copies only update when it changes.
+
+## License
+
+MIT, see [LICENSE](LICENSE).

@@ -54,3 +54,7 @@ Set `INSIGHTPRO_API_BASE_URL` to use another InsightPro instance.
 - The bundled `web_search.py` and `library_client.py` are copies of `tools/` in
   [Einsia/InsightPro](https://github.com/Einsia/InsightPro) (commits `003781e` and `b19be43`).
   The ideate prompt is generated from the InsightPro demo prompt by `tools/build_research_prompt.py`.
+
+## License
+
+MIT, see [LICENSE](../../LICENSE) at the repository root.
