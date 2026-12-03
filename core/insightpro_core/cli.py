@@ -28,6 +28,8 @@ def _resolve_task_dir(args):
         return Path(args.task_dir).resolve()
     if getattr(args, 'task_id', None):
         return TaskStore(getattr(args, 'tasks_root', None)).task_dir(args.task_id)
+    if getattr(args, 'no_log', False):
+        return None
     env_dir = os.environ.get('INSIGHTPRO_TASK_DIR')
     if env_dir:
         return Path(env_dir).resolve()
@@ -265,6 +267,7 @@ def _cmd_web_fetch(args):
         ledger=ledger,
         task_dir=tdir,
         timeout=args.timeout,
+        persist_cache=False if getattr(args, 'no_log', False) else None,
     )
 
 

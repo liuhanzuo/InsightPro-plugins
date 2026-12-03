@@ -1,5 +1,6 @@
 """Public scholarly search, forward-citation lookup, and bounded source reading with ledger integration."""
 from html.parser import HTMLParser
+import http.client
 import ipaddress
 import json
 import os
@@ -11,7 +12,7 @@ import tempfile
 import time
 from urllib.error import HTTPError
 from urllib.parse import urlencode, urljoin, urlsplit, urlunsplit
-from urllib.request import HTTPRedirectHandler, Request, build_opener
+from urllib.request import HTTPRedirectHandler, HTTPSHandler, Request, build_opener, getproxies, proxy_bypass
 import xml.etree.ElementTree as ET
 
 from .. import CORE_VERSION
@@ -29,6 +30,10 @@ from ..utils import (
 MAX_BYTES = 12_000_000
 MAX_EXTRACTED_CHARS = 4_000_000
 ATOM_NS = {'a': 'http://www.w3.org/2005/Atom', 'x': 'http://arxiv.org/schemas/atom'}
+# RFC 2544 benchmarking block is also used by transparent local TUN proxies (e.g., Clash/Mihomo/Surge) for Fake-IP DNS.
+_FAKE_IP_TUN_NET = ipaddress.ip_network('198.18.0.0/15')
+_NON_PUBLIC_DOMAINS = ('localhost', 'local', 'internal', 'home.arpa', 'lan', 'localdomain')
+_DNS_LABEL_RE = re.compile(r'[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?')
 
 
 class UnsafeUrlError(ValueError):
@@ -55,19 +60,42 @@ def _datacite_base():
     return os.environ.get('INSIGHTPRO_DATACITE_BASE', 'https://api.datacite.org/dois').rstrip('/')
 
 
+_OVERRIDE_ENV_VARS = (
+    'INSIGHTPRO_OPENALEX_BASE',
+    'INSIGHTPRO_S2_BASE',
+    'INSIGHTPRO_ARXIV_BASE',
+    'INSIGHTPRO_CROSSREF_BASE',
+    'INSIGHTPRO_DATACITE_BASE',
+)
+
+
+def _origin_key(parts):
+    """Return normalized `(scheme, hostname, effective_port)` tuple for origin comparison, or None."""
+    scheme = (parts.scheme or '').lower()
+    host = (parts.hostname or '').strip().lower()
+    if not scheme or not host:
+        return None
+    try:
+        port = parts.port
+    except ValueError:
+        return None
+    if port is None:
+        port = 443 if scheme == 'https' else (80 if scheme == 'http' else None)
+    if port is None:
+        return None
+    return (scheme, host, int(port))
+
+
 def _allowed_override_origins():
-    overrides = (
-        _openalex_base(),
-        _s2_base(),
-        _arxiv_base(),
-        _crossref_base(),
-        _datacite_base(),
-    )
+    """Return only explicitly configured INSIGHTPRO_*_BASE override origins as `(scheme, host, port)`."""
     out = set()
-    for base in overrides:
-        p = urlsplit(base)
-        if p.scheme and p.netloc:
-            out.add((p.scheme.lower(), p.netloc.lower()))
+    for env_name in _OVERRIDE_ENV_VARS:
+        raw = os.environ.get(env_name, '').strip()
+        if not raw:
+            continue
+        key = _origin_key(urlsplit(raw))
+        if key is not None:
+            out.add(key)
     return out
 
 
@@ -79,13 +107,13 @@ def _throttle_dir():
 
 def _reading_cache_dir(task_dir=None, out_dir=None):
     if task_dir is not None:
-        base = ensure_within(Path(task_dir) / 'evidence' / 'reading_cache', Path(task_dir).resolve())
-    elif out_dir is not None:
-        base = Path(out_dir) / 'reading_cache'
-    else:
-        base = Path(os.environ.get('INSIGHTPRO_READING_OUT', '.insightpro/reading')) / 'reading_cache'
-    base.mkdir(parents=True, exist_ok=True)
-    return base
+        return ensure_within(Path(task_dir) / 'evidence' / 'reading_cache', Path(task_dir).resolve())
+    if out_dir is not None:
+        return Path(out_dir) / 'reading_cache'
+    reading_out = os.environ.get('INSIGHTPRO_READING_OUT')
+    if reading_out:
+        return Path(reading_out) / 'reading_cache'
+    return None
 
 
 def https_upgrade(url):
@@ -100,7 +128,8 @@ def https_upgrade(url):
     parts = urlsplit(text)
     if parts.scheme.lower() != 'http' or not parts.netloc:
         return text
-    if (parts.scheme.lower(), parts.netloc.lower()) in _allowed_override_origins():
+    origin = _origin_key(parts)
+    if origin is not None and origin in _allowed_override_origins():
         return text
     return urlunsplit(('https', parts.netloc, parts.path, parts.query, parts.fragment))
 
@@ -116,41 +145,196 @@ def _https_paper(row):
     return out
 
 
+def _normalize_ip(ip):
+    """Unwrap IPv4-mapped IPv6 addresses so policy checks apply uniformly."""
+    if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped is not None:
+        return ip.ipv4_mapped
+    return ip
+
+
+def _is_strictly_public_ip(ip):
+    """Allow only globally unicast routable IPs (excluding multicast/private/reserved/site-local)."""
+    ip = _normalize_ip(ip)
+    return bool(
+        ip.is_global
+        and not ip.is_private
+        and not ip.is_loopback
+        and not ip.is_link_local
+        and not ip.is_multicast
+        and not ip.is_reserved
+        and not ip.is_unspecified
+        and not getattr(ip, 'is_site_local', False)
+    )
+
+
+def _allow_tun_fake_ip(host=None):
+    """Permit RFC 2544 TUN Fake-IP DNS resolutions only under a non-bypassed HTTPS proxy or explicit opt-in."""
+    opt_in = os.environ.get('INSIGHTPRO_ALLOW_TUN_FAKE_IP', '').strip().lower() in ('1', 'true', 'yes')
+    if opt_in:
+        return True
+    proxies = getproxies()
+    if not proxies.get('https'):
+        return False
+    if host and proxy_bypass(host):
+        return False
+    return True
+
+
+def _is_allowed_resolved_ip(ip, host=None):
+    """Check whether a DNS-resolved IP is globally routable (or an explicitly enabled TUN Fake-IP)."""
+    ip = _normalize_ip(ip)
+    if _is_strictly_public_ip(ip):
+        return True
+    return bool(_allow_tun_fake_ip(host) and isinstance(ip, ipaddress.IPv4Address) and ip in _FAKE_IP_TUN_NET)
+
+
+def _validate_host_identity(raw_host):
+    """Validate host spelling and return `(is_ip_literal, canonical_host)` without rewriting semantics."""
+    host = str(raw_host or '').strip()
+    if not host or host.startswith('.') or host.endswith('.') or '..' in host:
+        raise UnsafeUrlError(f'Private or non-public hostname is not allowed: {host}')
+
+    # Parse direct IP literals first cleanly; direct IPs NEVER benefit from Fake-IP allowance.
+    try:
+        ip_literal = ipaddress.ip_address(host)
+    except ValueError:
+        ip_literal = None
+    if ip_literal is not None:
+        if not _is_strictly_public_ip(ip_literal):
+            raise UnsafeUrlError(f'Non-global IP address is not allowed: {host}')
+        return True, str(ip_literal)
+
+    try:
+        ascii_host = host.encode('idna').decode('ascii').lower()
+        roundtrip_host = ascii_host.encode('ascii').decode('idna').encode('idna').decode('ascii').lower()
+    except UnicodeError as exc:
+        raise UnsafeUrlError(f'Invalid internationalized hostname {host!r}: {exc}') from exc
+    if roundtrip_host != ascii_host:
+        raise UnsafeUrlError(f'Non-canonical internationalized hostname {host!r}')
+
+    if len(ascii_host) > 253 or any(ascii_host == d or ascii_host.endswith('.' + d) for d in _NON_PUBLIC_DOMAINS):
+        raise UnsafeUrlError(f'Private or non-public hostname is not allowed: {host}')
+
+    labels = ascii_host.split('.')
+    if len(labels) < 2 or any(not _DNS_LABEL_RE.fullmatch(lbl) for lbl in labels):
+        raise UnsafeUrlError(f'Private or non-public hostname is not allowed: {host}')
+
+    tld = labels[-1]
+    if not ((tld.isalpha() and len(tld) >= 2) or (tld.startswith('xn--') and len(tld) > 4)):
+        raise UnsafeUrlError(f'Private or non-public hostname is not allowed: {host}')
+
+    return False, ascii_host
+
+
+def _resolve_and_validate_host(raw_host, port):
+    """Resolve `raw_host` via DNS and enforce public-IP policy on every returned address."""
+    is_ip_literal, canonical_host = _validate_host_identity(raw_host)
+    try:
+        infos = socket.getaddrinfo(canonical_host, port, type=socket.SOCK_STREAM)
+    except OSError as exc:
+        raise ValueError(f'DNS resolution failed for {canonical_host!r}: {exc}') from exc
+    if not infos:
+        raise ValueError(f'No addresses resolved for {canonical_host!r}')
+
+    fake_ip_opt_in = os.environ.get('INSIGHTPRO_ALLOW_TUN_FAKE_IP', '').strip().lower() in ('1', 'true', 'yes')
+    for info in infos:
+        sockaddr = info[4]
+        ip_str = sockaddr[0].split('%', 1)[0]
+        ip = ipaddress.ip_address(ip_str)
+        allowed = _is_strictly_public_ip(ip) if is_ip_literal else _is_allowed_resolved_ip(ip, canonical_host)
+        if not allowed:
+            norm = _normalize_ip(ip)
+            if not is_ip_literal and not fake_ip_opt_in and isinstance(norm, ipaddress.IPv4Address) and norm in _FAKE_IP_TUN_NET:
+                raise UnsafeUrlError(
+                    f'Host {canonical_host!r} resolved to RFC 2544 / non-global IP {ip_str} '
+                    '(set INSIGHTPRO_ALLOW_TUN_FAKE_IP=1 only behind a trusted TUN proxy)'
+                )
+            raise UnsafeUrlError(f'Host {canonical_host!r} resolved to non-global IP {ip_str}')
+    return canonical_host, infos
+
+
+def _canonicalize_url_host(url):
+    """Canonicalize URL host to validated lowercase ASCII/punycode (or normalized IP) before transport."""
+    raw = str(url or '').strip()
+    parts = urlsplit(raw)
+    if not parts.scheme or not parts.netloc:
+        return raw
+    origin = _origin_key(parts)
+    if origin is not None and origin in _allowed_override_origins():
+        return raw
+    is_ip_literal, canonical_host = _validate_host_identity(parts.hostname or '')
+    host_netloc = f'[{canonical_host}]' if is_ip_literal and ':' in canonical_host else canonical_host
+    try:
+        port = parts.port
+    except ValueError as exc:
+        raise UnsafeUrlError(f'Unsafe or malformed public URL: {url}') from exc
+    netloc = f'{host_netloc}:{port}' if port is not None else host_netloc
+    return urlunsplit((parts.scheme.lower(), netloc, parts.path, parts.query, parts.fragment))
+
+
 def _validate_public_url(url, *, resolve_dns=True):
     parts = urlsplit(str(url or '').strip())
     if not parts.scheme or not parts.netloc or parts.username or parts.password:
         raise UnsafeUrlError(f'Unsafe or malformed public URL: {url}')
-    origin = (parts.scheme.lower(), parts.netloc.lower())
-    if origin in _allowed_override_origins():
+    try:
+        port = parts.port
+    except ValueError as exc:
+        raise UnsafeUrlError(f'Unsafe or malformed public URL: {url}') from exc
+    origin = _origin_key(parts)
+    if origin is not None and origin in _allowed_override_origins():
         return
     if parts.scheme.lower() != 'https':
         raise UnsafeUrlError(f'An HTTPS public source URL is required: {url}')
-    host = (parts.hostname or '').lower()
-    if not host or host == 'localhost' or host.endswith('.local') or host.endswith('.internal'):
-        raise UnsafeUrlError(f'Private or non-public hostname is not allowed: {host}')
-
-    # Verify IP literal or resolved addresses are strictly globally routable (block loopback/private/link-local/metadata).
-    try:
-        ip = ipaddress.ip_address(host)
-        if not ip.is_global:
-            raise UnsafeUrlError(f'Non-global IP address is not allowed: {host}')
+    is_ip_literal, canonical_host = _validate_host_identity(parts.hostname or '')
+    if is_ip_literal:
         return
-    except ValueError:
-        pass
-
     if resolve_dns:
-        try:
-            infos = socket.getaddrinfo(host, parts.port or 443, type=socket.SOCK_STREAM)
-        except OSError as exc:
-            raise ValueError(f'DNS resolution failed for {host!r}: {exc}') from exc
-        if not infos:
-            raise ValueError(f'No addresses resolved for {host!r}')
-        for info in infos:
-            sockaddr = info[4]
-            ip_str = sockaddr[0].split('%', 1)[0]
-            ip = ipaddress.ip_address(ip_str)
-            if not ip.is_global:
-                raise UnsafeUrlError(f'Host {host!r} resolved to non-global IP {ip_str}')
+        _resolve_and_validate_host(canonical_host, port or 443)
+
+
+class _PinnedHTTPSConnection(http.client.HTTPSConnection):
+    """Pin direct HTTPS connections to validated DNS results so transport cannot rebind post-preflight."""
+
+    def connect(self):
+        host = str(self.host or '').strip()
+        clean_host = host[1:-1] if host.startswith('[') and host.endswith(']') else host
+        port = int(self.port or 443)
+        origins = _allowed_override_origins()
+        is_override = ('https', clean_host.lower(), port) in origins
+        if self._tunnel_host or is_override:
+            return super().connect()
+
+        canonical_host, infos = _resolve_and_validate_host(clean_host, port)
+        last_err = None
+        for family, socktype, proto, _, sockaddr in infos:
+            sock = None
+            try:
+                sock = socket.socket(family, socktype, proto)
+                if self.timeout is not socket._GLOBAL_DEFAULT_TIMEOUT:
+                    sock.settimeout(self.timeout)
+                if self.source_address:
+                    sock.bind(self.source_address)
+                sock.connect(sockaddr)
+                sock = self._context.wrap_socket(sock, server_hostname=canonical_host)
+                self.sock = sock
+                return
+            except OSError as exc:
+                last_err = exc
+                if sock is not None:
+                    try:
+                        sock.close()
+                    except OSError:
+                        pass
+        if last_err is not None:
+            raise last_err
+        raise OSError(f'Failed to connect to {host}:{port}')
+
+
+class _PinnedHTTPSHandler(HTTPSHandler):
+    """HTTPSHandler using `_PinnedHTTPSConnection` with default TLS verification context."""
+
+    def https_open(self, req):
+        return self.do_open(_PinnedHTTPSConnection, req, context=self._context)
 
 
 class _PublicWebRedirectHandler(HTTPRedirectHandler):
@@ -159,6 +343,7 @@ class _PublicWebRedirectHandler(HTTPRedirectHandler):
     def redirect_request(self, req, fp, code, msg, headers, newurl):
         resolved = urljoin(req.full_url, newurl)
         _validate_public_url(resolved)
+        resolved = _canonicalize_url_host(resolved)
         return super().redirect_request(req, fp, code, msg, headers, resolved)
 
 
@@ -189,8 +374,9 @@ def _is_arxiv_url(url):
 def download_source(url, *, ledger=None, source_type='web', title=None, timeout=60, is_arxiv=False):
     """Download an HTTPS source (<= 12 MB) enforcing hop policy and per-provider throttling."""
     _validate_public_url(url)
+    req_url = _canonicalize_url_host(url)
     ua = f'InsightPro-research/{CORE_VERSION} (source verification)'
-    opener = build_opener(_PublicWebRedirectHandler())
+    opener = build_opener(_PublicWebRedirectHandler(), _PinnedHTTPSHandler())
     last_exc = None
     arxiv_mode = is_arxiv or source_type == 'arxiv' or _is_arxiv_url(url)
 
@@ -198,7 +384,7 @@ def download_source(url, *, ledger=None, source_type='web', title=None, timeout=
         if arxiv_mode:
             _wait_arxiv_throttle()
         try:
-            with opener.open(Request(url, headers={'User-Agent': ua}), timeout=timeout) as resp:
+            with opener.open(Request(req_url, headers={'User-Agent': ua}), timeout=timeout) as resp:
                 raw = resp.read(MAX_BYTES + 1)
                 meta = {
                     'url': url,
@@ -605,33 +791,36 @@ def citing_papers(ref, limit=12, *, ledger=None, timeout=60):
 def _load_cached_reading(cache_dir, url):
     url_hash = sha256_bytes(url)
     manifest_path = cache_dir / 'urls' / f'{url_hash}.json'
-    if manifest_path.exists():
-        manifest_abs = ensure_within(manifest_path, cache_dir)
-        meta = read_json(manifest_abs)
-        text_rel = meta.get('text_rel')
-        if not text_rel:
-            raise ValueError(f'Corrupt cache manifest for {url}: missing text_rel')
-        text_abs = ensure_within(cache_dir / text_rel, cache_dir)
-        text = text_abs.read_text(encoding='utf-8')
-        if len(text) > MAX_EXTRACTED_CHARS:
-            raise ValueError(f'Cached reading text exceeds {MAX_EXTRACTED_CHARS} character cap')
-        if sha256_bytes(text) != meta.get('source_text_sha256'):
-            raise ValueError(f'Cached reading text corrupted for {url}')
-        return text, meta
+    try:
+        if manifest_path.exists():
+            manifest_abs = ensure_within(manifest_path, cache_dir)
+            meta = read_json(manifest_abs)
+            text_rel = meta.get('text_rel')
+            if not text_rel:
+                raise ValueError(f'Corrupt cache manifest for {url}: missing text_rel')
+            text_abs = ensure_within(cache_dir / text_rel, cache_dir)
+            text = text_abs.read_text(encoding='utf-8')
+            if len(text) > MAX_EXTRACTED_CHARS:
+                raise ValueError(f'Cached reading text exceeds {MAX_EXTRACTED_CHARS} character cap')
+            if sha256_bytes(text) != meta.get('source_text_sha256'):
+                raise ValueError(f'Cached reading text corrupted for {url}')
+            return text, meta
 
-    # Reject dangling/corrupted legacy pair if partial files exist
-    legacy_txt = cache_dir / f'{url_hash}.txt'
-    legacy_json = cache_dir / f'{url_hash}.json'
-    if legacy_txt.exists() or legacy_json.exists():
-        if not (legacy_txt.exists() and legacy_json.exists()):
-            raise ValueError(f'Incomplete legacy reading cache entry for {url}')
-        ensure_within(legacy_txt, cache_dir)
-        ensure_within(legacy_json, cache_dir)
-        text = legacy_txt.read_text(encoding='utf-8')
-        meta = read_json(legacy_json)
-        if len(text) > MAX_EXTRACTED_CHARS or sha256_bytes(text) != meta.get('source_text_sha256'):
-            raise ValueError(f'Cached reading text corrupted for {url}')
-        return text, meta
+        # Reject dangling/corrupted legacy pair if partial files exist
+        legacy_txt = cache_dir / f'{url_hash}.txt'
+        legacy_json = cache_dir / f'{url_hash}.json'
+        if legacy_txt.exists() or legacy_json.exists():
+            if not (legacy_txt.exists() and legacy_json.exists()):
+                raise ValueError(f'Incomplete legacy reading cache entry for {url}')
+            ensure_within(legacy_txt, cache_dir)
+            ensure_within(legacy_json, cache_dir)
+            text = legacy_txt.read_text(encoding='utf-8')
+            meta = read_json(legacy_json)
+            if len(text) > MAX_EXTRACTED_CHARS or sha256_bytes(text) != meta.get('source_text_sha256'):
+                raise ValueError(f'Cached reading text corrupted for {url}')
+            return text, meta
+    except FileNotFoundError:
+        return None, None
     return None, None
 
 
@@ -655,7 +844,18 @@ def _store_cached_reading(cache_dir, url, text, meta):
     return manifest
 
 
-def fetch_url(url, start=0, chars=18000, find=None, *, ledger=None, task_dir=None, out_dir=None, timeout=60):
+def fetch_url(
+    url,
+    start=0,
+    chars=18000,
+    find=None,
+    *,
+    ledger=None,
+    task_dir=None,
+    out_dir=None,
+    timeout=60,
+    persist_cache=None,
+):
     """Fetch HTML or PDF text in bounded character ranges with atomic content cache and ledger recording.
 
     Plain http:// URLs are fetched over https:// (see https_upgrade); the result and the ledger carry the
@@ -663,15 +863,30 @@ def fetch_url(url, start=0, chars=18000, find=None, *, ledger=None, task_dir=Non
     """
     url = https_upgrade(url)
     _validate_public_url(url, resolve_dns=False)
-    should_persist_cache = True
-    if ledger is not None and not ledger.enabled:
+    should_persist_cache = True if persist_cache is None else bool(persist_cache)
+    task_path = Path(task_dir).resolve() if task_dir is not None else None
+    expected_gen = getattr(ledger, '_expected_generation', None) if (ledger is not None and ledger.enabled) else None
+    expected_created_at = None
+    expected_dir_id = None
+    if should_persist_cache and ledger is not None and not ledger.enabled:
         should_persist_cache = False
-    elif task_dir is not None:
-        meta_path = Path(task_dir).resolve() / 'task.json'
-        if meta_path.is_file():
-            task_meta = read_json(meta_path, default={})
-            if isinstance(task_meta, dict) and task_meta.get('logging_enabled') is False:
+    elif should_persist_cache and task_path is not None:
+        meta_path = ensure_within(task_path / 'task.json', task_path)
+        if not meta_path.is_file():
+            should_persist_cache = False
+        else:
+            task_meta = read_json(meta_path, default=None)
+            if not isinstance(task_meta, dict) or not task_meta.get('logging_enabled'):
                 should_persist_cache = False
+            else:
+                if expected_gen is None:
+                    expected_gen = task_meta.get('evidence_generation', 1)
+                expected_created_at = task_meta.get('created_at')
+                try:
+                    dir_st = task_path.stat()
+                    expected_dir_id = (dir_st.st_dev, dir_st.st_ino)
+                except OSError:
+                    should_persist_cache = False
 
     cache = _reading_cache_dir(task_dir=task_dir, out_dir=out_dir) if should_persist_cache else None
 
@@ -728,7 +943,28 @@ def fetch_url(url, start=0, chars=18000, find=None, *, ledger=None, task_dir=Non
         )
         meta = redact_value(meta)
         if cache is not None:
-            meta = _store_cached_reading(cache, url, text, meta)
+            if task_path is not None:
+                meta_path = ensure_within(task_path / 'task.json', task_path)
+                if task_path.is_dir() and meta_path.is_file():
+                    gen_lock = ensure_within(task_path / '.generation.lock', task_path)
+                    with locked_file(gen_lock):
+                        live_meta = read_json(meta_path, default=None) if meta_path.is_file() else None
+                        try:
+                            cur_st = task_path.stat()
+                            cur_dir_id = (cur_st.st_dev, cur_st.st_ino)
+                        except OSError:
+                            cur_dir_id = None
+                        still_live = (
+                            isinstance(live_meta, dict)
+                            and bool(live_meta.get('logging_enabled'))
+                            and live_meta.get('evidence_generation', 1) == expected_gen
+                            and live_meta.get('created_at') == expected_created_at
+                            and (expected_dir_id is None or cur_dir_id == expected_dir_id)
+                        )
+                        if still_live:
+                            meta = _store_cached_reading(cache, url, text, meta)
+            else:
+                meta = _store_cached_reading(cache, url, text, meta)
 
     if find:
         matches = [m.start() for m in re.finditer(re.escape(find), text, flags=re.I)]

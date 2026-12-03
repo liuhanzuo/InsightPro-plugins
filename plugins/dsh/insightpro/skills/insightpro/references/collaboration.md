@@ -16,7 +16,7 @@ workspace while preserving four core scientific and concurrency invariants.
      `evidence/shards/<worker_id>.jsonl` and content-addressed `evidence/responses/<sha256>.json`, while
      `save-idea` acquires per-idea locks (`v001.json`, `v002.json`).
    - **`return-only` (for read-only subagents, restricted worktrees, or sandboxed explorers)**: Worker runs
-     read-only queries (`--no-log` or no `--task-dir`) and returns a structured JSON result through native
+     read-only queries (`--no-log` without `--task-dir`) and returns a structured JSON result through native
      host messaging (`actor`, `assignment`, `findings`, `evidence_items`, optional Idea Card / Review JSON).
      The authorized parent coordinator then records evidence via `register-evidence` / re-run with
      `--task-dir <abs_dir> --actor <worker_id>`, calls `save-idea` / `save-review --actor <worker_id>`, and
