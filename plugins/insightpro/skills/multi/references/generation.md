@@ -18,7 +18,7 @@ The information condition for this round is the InsightPro API plus public web a
 
 Every new idea must aim to solve at least one core problem of this domain. Propose a concrete approach, and explain why the problem matters, what the key obstacle in existing methods is, and how your proposal acts on that obstacle. A grounded solution is required; it does not have to be proven by experiments at the generation stage. You may start from a problem and look for useful insights, or start from an insight and discover a new path to a core problem of this domain.
 
-Notes on this round and its output: you are one of {n_authors} authors who each work in an isolated session; your IDEAS.json must contain exactly {n_cards} ideas. You may not read other authors' work, other sessions, old ideas or judges' scores.
+Notes on this round and its output: {round_note}; your IDEAS.json must contain exactly {n_cards} ideas. You may not read other authors' work, other sessions, old ideas or judges' scores.
 Do not access private local paper databases, ideas from old experiments or other sessions; this workspace does not provide them.
 
 ## 2. Opening survey (before calling InsightPro; web search 1 of 3, required)

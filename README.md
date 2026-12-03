@@ -18,7 +18,7 @@ Repository: https://github.com/liuhanzuo/InsightPro-plugins
 ```
 
 To try it without installing: `claude --plugin-dir ./plugins/insightpro`.
-Skills: `/insightpro:find-domain`, `/insightpro:search`, `/insightpro:ideate`, `/insightpro:multi`.
+Skills: `/insightpro:find-domain`, `/insightpro:search`, `/insightpro:ideate`, `/insightpro:multi`, `/insightpro:team`.
 
 **Codex**:
 
@@ -41,7 +41,9 @@ plugins/insightpro/
   skills/find-domain/               find domains by meaning, preview insights and problems
   skills/search/                    entries and papers by meaning, term, entry id, paper id or arXiv id
   skills/ideate/                    full research run -> IDEAS.json, IDEA.md, SEARCH_LOG.md
-  skills/multi/                     multi-author run (orchestrator scripts/multi.py) -> Top5 IDEAS.json, SUMMARY.md
+  skills/multi/                     multi-author run or parallel run (orchestrator scripts/multi.py) -> IDEAS.json, SUMMARY.md
+  skills/team/                      N author subagents x M ideas in the current session (copy of the orchestrator)
+  agents/author.md                  Claude Code subagent used by the team skill
 src/insightpro.py                   canonical client, copied into each skill by tools/sync_client.sh
 tools/build_research_prompt.py      derives skills/ideate/references/research_prompt.md from the demo prompt
 tools/build_multi_prompts.py        derives skills/multi/references/*.md (web version) from the demo prompt and multi-api prompts

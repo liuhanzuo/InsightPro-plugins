@@ -1,6 +1,6 @@
 # Porting InsightPro Multi to the plugin (design notes)
 
-Status: option A is implemented as the `multi` skill (`skills/multi/scripts/multi.py`, plugin 0.2.0, 2026-12-03); all stages use the web version.
+Status: option A is implemented as the `multi` skill (`skills/multi/scripts/multi.py`, plugin 0.2.0, 2026-12-03); all stages use the web version. It also has `--mode parallel` (generate only, all cards kept) and `--top K`. A subagent variant without discussion is the `team` skill (`team-prepare` / `team-collect` plus the `insightpro:author` subagent in Claude Code, built-in subagents in Codex).
 
 ## 1. What InsightPro Multi does today
 

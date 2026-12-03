@@ -16,8 +16,17 @@ Every stage is web-enabled (InsightPro API + required public literature search).
 attempts: a failed validation is sent back to the same session with the located problems. State is saved after
 every step, so `resume` continues an interrupted run. Python 3.8+ standard library only.
 
+Modes:
+  multi     (default) the four stages above; the selector ranks a Top-K (--top, default 5)
+  parallel  stage 1 only: N independent authors x M cards, all N*M cards delivered (no discussion, no selection)
+  team      no engine: `team-prepare` lays out author folders and task files for subagents the calling agent
+            spawns in its own session; `team-collect` validates their outputs and merges them
+
 Usage:
-  multi.py start  --question "..." --domain <domain_id> [--engine claude|codex] [--authors 6] [--cards 5] [--detach]
+  multi.py start  --question "..." --domain <domain_id> [--engine claude|codex] [--mode multi|parallel]
+                  [--authors 6] [--cards 5] [--top 5] [--detach]
+  multi.py team-prepare --question "..." --domain <domain_id> --authors N --cards M
+  multi.py team-collect --run-dir <run folder>
   multi.py resume --run-dir <run folder> [--detach]
   multi.py status --run-dir <run folder>
   multi.py prompt --run-dir <run folder> --phase generate|discuss|respond|select [--author author-01]
@@ -125,16 +134,26 @@ def render(cfg, phase, work, author=None, own=None):
     n = cfg['authors']
     if phase == 'generate':
         text = template('generation')
+        note = ('you are the only author of this round' if n == 1 else
+                f'you are one of {n} authors who each work in an isolated session')
         values = {'current_date': cfg['date'], 'user_question': cfg['question'], 'domain_name': cfg['domain_name'],
-                  'domain_id': cfg['domain'], 'n_cards': str(cfg['cards']), 'n_authors': str(n)}
+                  'domain_id': cfg['domain'], 'n_cards': str(cfg['cards']), 'round_note': note}
         for key, value in values.items():
             text = text.replace('{' + key + '}', value)
         return text
     common = {'n_authors': n, 'n_total': n * cfg['cards'], 'n_peers': n - 1, 'n_own': cfg['cards'],
               'work': str(work)}
     if phase == 'select':
-        return template('select').format(domain=f'{cfg["domain_name"]} ({cfg["domain"]})', **common)
+        top = cfg.get('top', 5)
+        rest = '' if top == 1 else f'Order the other {number_word(top - 1)} by your recommendation. '
+        return template('select').format(domain=f'{cfg["domain_name"]} ({cfg["domain"]})', top=top, order_rest=rest,
+                                         **common)
     return template('discuss' if phase == 'discuss' else 'respond').format(author=author, own=', '.join(own), **common)
+
+
+def number_word(n):
+    words = ['zero', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten']
+    return words[n] if 0 <= n < len(words) else str(n)
 
 
 FIX_PREFIX = ('Continue the current phase. Fix the following located output problems and keep the rest of the '
@@ -243,13 +262,13 @@ def validate_response(data, author, pool, authors):
     raise_if(problems)
 
 
-def validate_selection(data, active_ids):
+def validate_selection(data, active_ids, top=5):
     rows = (data or {}).get('top5') or []
-    if len(rows) != 5 or [r.get('rank') for r in rows] != [1, 2, 3, 4, 5]:
-        raise ValueError('top5 must list exactly five items with rank 1 to 5 in order')
+    if len(rows) != top or [r.get('rank') for r in rows] != list(range(1, top + 1)):
+        raise ValueError(f'"top5" must list exactly {top} items with rank 1 to {top} in order')
     picked = [r.get('card') for r in rows]
-    if len(set(picked)) != 5 or not set(picked) <= set(active_ids):
-        raise ValueError(f'top5 must name five distinct active card ids from final_pool.json; got {picked}')
+    if len(set(picked)) != top or not set(picked) <= set(active_ids):
+        raise ValueError(f'"top5" must name {top} distinct active card ids from final_pool.json; got {picked}')
     if any(empty(r.get('reason')) for r in rows):
         raise ValueError('every top5 item needs a reason')
 
@@ -465,7 +484,7 @@ class FakeEngine:
             save(out, {'author': spec['author'], 'responses': [{'critic': p, 'response': 'thanks'} for p in peers],
                        'decisions': decisions})
         elif phase == 'select':
-            ids = spec['active_ids'][:5]
+            ids = spec['active_ids'][:spec.get('top', 5)]
             save(out, {'top5': [{'rank': i + 1, 'card': cid, 'reason': 'best'} for i, cid in enumerate(ids)]})
         return {'ok': True, 'session': session, 'cost_usd': 0.0, 'final': f'{phase} done'}
 
@@ -499,7 +518,7 @@ class Run:
         self.root = Path(root).resolve()
         self.cfg = read(self.root / 'config.json')
         self.authors = authors_of(self.cfg)
-        self.engine = ENGINES[self.cfg['engine']](self.cfg, self.root)
+        self.engine = ENGINES[self.cfg['engine']](self.cfg, self.root) if self.cfg['engine'] in ENGINES else None
         self.state = read(self.root / 'state.json', {'status': 'new', 'stages': {}, 'authors': {}, 'selector': {}})
 
     # paths
@@ -619,9 +638,10 @@ class Run:
             return rows
         final = [dict(d['idea'], id=d['card_id'], author=r['author'])
                  for r in rows for d in r['decisions'] if d['action'] != 'withdraw']
-        if len(final) < 5:
-            raise ValueError(f'only {len(final)} active cards remain after the responses; at least 5 are needed '
-                             'for a Top5 (no automatic filling)')
+        top = self.cfg.get('top', 5)
+        if len(final) < top:
+            raise ValueError(f'only {len(final)} active cards remain after the responses; at least {top} are needed '
+                             f'for a Top{top} (no automatic filling)')
         freeze(self.root / 'responses.json', rows)
         freeze(self.root / 'final_pool.json', final)
         return final
@@ -634,9 +654,10 @@ class Run:
             freeze(work / 'debate' / name, read(self.root / name))
         out = work / 'out' / 'TOP5.json'
         ids = [c['id'] for c in final]
-        spec = {'phase': 'select', 'output': str(out), 'active_ids': ids}
+        top = self.cfg.get('top', 5)
+        spec = {'phase': 'select', 'output': str(out), 'active_ids': ids, 'top': top}
         receipt = self.turn('selector', 'select', render(self.cfg, 'select', work), out,
-                            lambda: validate_selection(read(out), ids), work,
+                            lambda: validate_selection(read(out), ids, top), work,
                             {'INSIGHTPRO_READING_OUT': str(work / 'out' / 'lookups')}, None, False, spec)
         author_sessions = {read(self.adir(a) / 'session.json')['session'] for a in self.authors}
         if receipt['session'] in author_sessions:
@@ -659,14 +680,27 @@ class Run:
                  f'started {self.cfg["created"]}, finished {now()}',
                  f'- Cards: {len(pool)} generated; {actions.count("revise")} revised, {actions.count("retain")} retained, '
                  f'{actions.count("withdraw")} withdrawn; {len(final)} active',
-                 '', '## Selector Top5', '']
+                 '', f'## Selector Top{len(top5)}', '']
         for r in top5:
             card = final[r['card']]
             lines += [f'{r["rank"]}. **{card.get("title")}** (`{r["card"]}`, {card.get("author")})',
                       f'   - {r["reason"]}']
-        lines += ['', 'Files: `IDEAS.json` (Top5 cards in rank order), `TOP5.json`, `generation.json`, '
+        lines += ['', f'Files: `IDEAS.json` (Top{len(top5)} cards in rank order), `TOP5.json`, `generation.json`, '
                   '`discussions.json`, `responses.json`, `final_pool.json`; each author\'s IDEA.md and SEARCH_LOG.md '
                   'are under `authors/<author>/work/out/`.']
+        (self.root / 'SUMMARY.md').write_text('\n'.join(lines) + '\n', encoding='utf-8')
+
+    def export_pool(self, title):
+        pool = read(self.root / 'generation.json')
+        freeze(self.root / 'IDEAS.json', [dict(c['idea'], id=c['card_id'], author=c['author']) for c in pool])
+        lines = [f'# {title}', '', f'- Question: {self.cfg["question"]}',
+                 f'- Domain: {self.cfg["domain_name"]} (`{self.cfg["domain"]}`)',
+                 f'- {self.cfg["authors"]} independent authors x {self.cfg["cards"]} ideas = {len(pool)} ideas '
+                 f'(no discussion or selection); finished {now()}', '', '## Ideas', '']
+        for c in pool:
+            lines.append(f'- **{c["idea"].get("title")}** (`{c["card_id"]}`, {c["author"]})')
+        lines += ['', 'Files: `IDEAS.json` (all ideas, with card id and author), `generation.json`; each author\'s '
+                  'IDEA.md and SEARCH_LOG.md are under `authors/<author>/work/out/`.']
         (self.root / 'SUMMARY.md').write_text('\n'.join(lines) + '\n', encoding='utf-8')
 
     # ---- driver
@@ -694,6 +728,11 @@ class Run:
                 self.save_state(phase='generate'); log(self.root, 'generate: starting authors')
                 self.parallel(self.generate_author, 'generate')
                 self.freeze_generation(); stages['generate'] = 'completed'; self.save_state()
+            if self.cfg.get('mode') == 'parallel':
+                self.export_pool('InsightPro parallel run (web version)')
+                self.save_state(status='completed', phase='done', finished=now())
+                log(self.root, f'completed: {self.root / "SUMMARY.md"}')
+                return
             for phase in ('discuss', 'respond'):
                 if stages.get(phase) != 'completed':
                     self.save_state(phase=phase); log(self.root, f'{phase}: resuming author sessions')
@@ -751,14 +790,27 @@ def pairs(items, flag):
     return out
 
 
+def check_counts(mode, authors, cards, top=None):
+    if authors < 1 or cards < 1:
+        raise SystemExit('--authors and --cards must be at least 1')
+    if mode == 'multi':
+        if authors < 2:
+            raise SystemExit('multi mode needs at least 2 authors (they discuss each other\'s cards); '
+                             'use --mode parallel for a single author')
+        if top < 1 or authors * cards < top:
+            raise SystemExit(f'--top {top} needs at least {top} cards in total (authors x cards >= top)')
+
+
+def default_root(question, mode):
+    return Path.cwd() / 'insightpro_runs' / f'{datetime.now().strftime("%Y-%m-%d")}-{mode}-{slug(question)}'
+
+
 def cmd_start(a):
     engine = a.engine or detect_engine()
-    root = Path(a.run_dir or Path.cwd() / 'insightpro_runs' /
-                f'{datetime.now().strftime("%Y-%m-%d")}-multi-{slug(a.question)}').resolve()
+    root = Path(a.run_dir or default_root(a.question, a.mode)).resolve()
     if (root / 'config.json').exists():
         raise SystemExit(f'{root} already has a run; use: resume --run-dir {root}')
-    if a.authors < 2 or a.cards < 1 or a.authors * a.cards < 5:
-        raise SystemExit('need at least 2 authors and at least 5 cards in total (authors x cards >= 5) for a Top5')
+    check_counts(a.mode, a.authors, a.cards, a.top)
     if engine != 'fake' and not shutil.which(a.bin or engine):
         raise SystemExit(f'cannot find the "{a.bin or engine}" command; install and log in to it, or pass --bin')
     try:
@@ -767,6 +819,7 @@ def cmd_start(a):
         raise SystemExit(f'cannot look up domain "{a.domain}" in InsightPro ({exc}); find ids with insightpro.py domains')
     (root / 'logs').mkdir(parents=True, exist_ok=True)
     cfg = {'question': a.question, 'domain': a.domain, 'domain_name': domain_name, 'engine': engine,
+           'mode': a.mode, 'top': a.top if a.mode == 'multi' else None,
            'authors': a.authors, 'cards': a.cards, 'parallel': a.parallel or a.authors,
            'turn_timeout_hours': a.turn_timeout_hours, 'date': datetime.now().strftime('%Y-%m-%d'),
            'created': now(), 'api': API, 'protocol': 'InsightPro multi-api, web version (plugin)',
@@ -784,6 +837,8 @@ def cmd_start(a):
 
 def cmd_resume(a):
     root = Path(a.run_dir).resolve()
+    if read(root / 'config.json').get('mode') == 'team':
+        raise SystemExit('team runs are driven by the calling agent\'s subagents; check them with team-collect')
     if a.detach:
         (root / 'logs').mkdir(exist_ok=True)
         return detach(['resume', '--run-dir', str(root)], root)
@@ -801,12 +856,13 @@ def cmd_status(a):
         except OSError:
             alive = False
     print(f'run: {root}\nquestion: {cfg["question"]}\ndomain: {cfg["domain_name"]} ({cfg["domain"]})\n'
-          f'engine: {cfg["engine"]}, {cfg["authors"]} authors x {cfg["cards"]} cards')
+          f'mode: {cfg.get("mode", "multi")}' + (f' (Top{cfg.get("top") or 5})' if cfg.get('mode', 'multi') == 'multi' else '') +
+          f'; engine: {cfg["engine"]}; {cfg["authors"]} authors x {cfg["cards"]} cards')
     print(f'status: {st.get("status", "new")}{" (process alive)" if alive else ""}; phase: {st.get("phase", "-")}; '
           f'updated: {st.get("updated", "-")}')
     if st.get('error'):
         print(f'error: {st["error"]}')
-    for phase in PHASES:
+    for phase in (PHASES if cfg.get('mode', 'multi') == 'multi' else ['generate']):
         print(f'  {phase:9s} {st.get("stages", {}).get(phase, "pending")}')
     for author, phases in sorted(st.get('authors', {}).items()):
         print(f'  {author}: ' + ', '.join(f'{p}={s}' for p, s in phases.items()))
@@ -814,6 +870,73 @@ def cmd_status(a):
         print(f'summary: {root / "SUMMARY.md"}')
     if st.get('status') == 'needs_attention':
         print(f'fix the cause above, then: python3 {Path(__file__).resolve()} resume --run-dir {root} --detach')
+
+
+TEAM_HEADER = """# Task for {author} (InsightPro team run)
+
+Your working folder is: {work}
+Run every shell command from that folder (start each command with `cd {work} && `), so that tools/ and out/
+below resolve inside it, and create every file under {work}/out/. Do not read or modify the other authors'
+folders under {authors_dir}. Do not start subagents.
+When you have finished and checked the deliverables, reply with the titles of your ideas and the path of
+{work}/out/IDEAS.json.
+
+---
+
+"""
+
+
+def cmd_team_prepare(a):
+    check_counts('team', a.authors, a.cards)
+    root = Path(a.run_dir or default_root(a.question, 'team')).resolve()
+    if (root / 'config.json').exists():
+        raise SystemExit(f'{root} already has a run; use: team-collect --run-dir {root}')
+    try:
+        domain_name = a.domain_name or fetch_domain(a.domain)
+    except Exception as exc:
+        raise SystemExit(f'cannot look up domain "{a.domain}" in InsightPro ({exc}); find ids with insightpro.py domains')
+    (root / 'logs').mkdir(parents=True, exist_ok=True)
+    cfg = {'question': a.question, 'domain': a.domain, 'domain_name': domain_name, 'engine': 'subagents',
+           'mode': 'team', 'top': None, 'authors': a.authors, 'cards': a.cards, 'parallel': a.authors,
+           'turn_timeout_hours': 0, 'date': datetime.now().strftime('%Y-%m-%d'), 'created': now(), 'api': API,
+           'protocol': 'InsightPro web protocol, N independent authors as subagents (plugin)', 'engine_options': {}}
+    save(root / 'config.json', cfg)
+    run = Run(root)
+    out = []
+    for author in run.authors:
+        work = run.work(author)
+        prepare_workspace(work)
+        task = run.adir(author) / 'TASK.md'
+        task.write_text(TEAM_HEADER.format(author=author, work=work, authors_dir=root / 'authors') +
+                        render(cfg, 'generate', work), encoding='utf-8')
+        out.append({'author': author, 'task_file': str(task), 'work_dir': str(work)})
+    run.save_state(status='prepared', phase='generate')
+    print(json.dumps({'run_dir': str(root), 'authors': out,
+                      'message_for_each_author': 'Read your task file {task_file} completely, then carry it out.'},
+                     ensure_ascii=False, indent=1))
+
+
+def cmd_team_collect(a):
+    run = Run(a.run_dir)
+    problems = {}
+    for author in run.authors:
+        try:
+            validate_generation(run.work(author) / 'out', run.cfg['cards'])
+        except ValueError as exc:
+            problems[author] = str(exc)
+    if problems:
+        run.save_state(status='needs_attention', error=f'{len(problems)} author(s) incomplete')
+        print(json.dumps({'ok': False, 'problems': problems,
+                          'next': 'send each problem back to that author (or a new author agent on the same folder), '
+                                  'then run team-collect again'}, ensure_ascii=False, indent=1))
+        return 1
+    run.freeze_generation()
+    run.export_pool('InsightPro team run (web version)')
+    run.state['stages']['generate'] = 'completed'
+    run.save_state(status='completed', phase='done', finished=now(), error=None)
+    print(json.dumps({'ok': True, 'ideas': str(run.root / 'IDEAS.json'), 'summary': str(run.root / 'SUMMARY.md'),
+                      'count': len(read(run.root / 'generation.json'))}, ensure_ascii=False, indent=1))
+    return 0
 
 
 def cmd_prompt(a):
@@ -834,7 +957,10 @@ def main(argv=None):
     s.add_argument('--domain', required=True, help='InsightPro domain id (find one with insightpro.py domains)')
     s.add_argument('--domain-name', help='skip the API lookup of the domain name')
     s.add_argument('--engine', choices=sorted(ENGINES), help='default: the agent this runs in, else claude, else codex')
+    s.add_argument('--mode', choices=['multi', 'parallel'], default='multi',
+                   help='multi: generate, discuss, respond, select (default); parallel: generate only, keep all cards')
     s.add_argument('--authors', type=int, default=6); s.add_argument('--cards', type=int, default=5)
+    s.add_argument('--top', type=int, default=5, help='multi mode: how many cards the selector ranks (default 5)')
     s.add_argument('--parallel', type=int, help='concurrent author sessions (default: all authors)')
     s.add_argument('--model'); s.add_argument('--effort', help='reasoning effort passed to the engine')
     s.add_argument('--max-budget-usd', type=float, help='Claude only: budget per agent turn')
@@ -851,6 +977,13 @@ def main(argv=None):
     s.add_argument('--run-dir', help='default: ./insightpro_runs/<date>-multi-<slug>')
     s.add_argument('--detach', action='store_true', help='run in the background and return immediately')
     s.set_defaults(func=cmd_start)
+    s = sub.add_parser('team-prepare', help='lay out folders and task files for subagent authors (no engine)')
+    s.add_argument('--question', required=True); s.add_argument('--domain', required=True)
+    s.add_argument('--domain-name'); s.add_argument('--authors', type=int, default=3)
+    s.add_argument('--cards', type=int, default=2); s.add_argument('--run-dir')
+    s.set_defaults(func=cmd_team_prepare)
+    s = sub.add_parser('team-collect', help='validate subagent outputs and merge all ideas')
+    s.add_argument('--run-dir', required=True); s.set_defaults(func=cmd_team_collect)
     s = sub.add_parser('resume', help='continue an interrupted run'); s.add_argument('--run-dir', required=True)
     s.add_argument('--detach', action='store_true'); s.set_defaults(func=cmd_resume)
     s = sub.add_parser('status', help='show progress'); s.add_argument('--run-dir', required=True)

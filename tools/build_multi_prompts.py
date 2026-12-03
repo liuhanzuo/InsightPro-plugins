@@ -15,7 +15,7 @@ discuss/respond/select.md: the multi-api prompts verbatim except (1) hard-coded 
   {n_authors} {n_total} {n_peers} {n_own}, (2) /work/ becomes {work}/ (the agent's working folder),
   (3) the closing "knowledge channels" paragraph (web optional) becomes the web version.
   These are rendered with str.format, as in the original runtime (literal braces are doubled).
-With 6 authors x 5 cards, discuss/respond/select render to the original text apart from (2) and (3).
+With 6 authors x 5 cards and a Top5, discuss/respond/select render to the original text apart from (2) and (3).
 
 Usage: python3 tools/build_multi_prompts.py
 """
@@ -77,7 +77,7 @@ The tools/web_search.py and tools/library_client.py commands below refer to thes
           'steps 3–5 may go back and forth over several rounds. Steps 4 to 7 apply to each of your {n_cards} final ideas: every final idea gets its own web cross-check, final search, novelty judgment and self-assessment.')
     old24 = t[t.index('Notes on this run and its output: this task uses five mutually isolated complete research runs'):]
     old24 = old24[:old24.index('\n')]
-    t = r(old24, 'Notes on this round and its output: you are one of {n_authors} authors who each work in an isolated session; '
+    t = r(old24, 'Notes on this round and its output: {round_note}; '
                  'your IDEAS.json must contain exactly {n_cards} ideas. You may not read other authors\' work, other sessions, old '
                  'ideas or judges\' scores.')
     t = r('1. IDEAS.json: a JSON array of length exactly 1;', '1. IDEAS.json: a JSON array of length exactly {n_cards};')
@@ -120,7 +120,12 @@ def build_all():
             ('one item for each of the other 5 critics', 'one item for each of the other {n_peers} critics'),
             ('decisions covers exactly your own 5 IDs', 'decisions covers exactly your own {n_own} IDs'),
         ]),
-        'select.md': build_followup('select', []),
+        'select.md': build_followup('select', [
+            ('select a Top5 of research value', 'select a Top{top} of research value'),
+            ('... 5 items in total]}}.', '... {top} items in total]}}.'),
+            ('5 distinct active card IDs, with rank strictly 1 to 5.', '{top} distinct active card IDs, with rank strictly 1 to {top}.'),
+            ('Order the other four by your recommendation. ', '{order_rest}'),
+        ]),
     }
 
 

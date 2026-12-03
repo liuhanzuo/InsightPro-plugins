@@ -14,7 +14,7 @@ This skill drives `scripts/multi.py`, a re-implementation of the InsightPro mult
    (default 5) for the same domain, following the web-search protocol (three required search points).
 2. **discuss**: each author's own session is resumed and gives feedback on every other author's cards.
 3. **respond**: the same sessions answer every critic and retain, revise or withdraw each of their cards.
-4. **select**: a fresh selector session (never an author session) ranks a Top5; rank 1 is the Top1.
+4. **select**: a fresh selector session (never an author session) ranks a Top-K (default Top5); rank 1 is the Top1.
 
 Barriers between stages are enforced in code: a stage finishes only when every output validates, and
 earlier outputs are frozen read-only. Invalid outputs are sent back to the same session (up to three
@@ -33,7 +33,12 @@ attempts). The orchestrator calls the agent CLI itself (`claude -p` or `codex ex
 3. **Settings and cost.** Tell the user what will run and get an explicit go-ahead before starting:
    - default 6 authors × 5 cards (30 cards) plus a selector, i.e. about 7 long agent sessions, often
      several hours in total and many times the cost of one `ideate` run;
-   - a cheaper trial is `--authors 3 --cards 2` (at least 5 cards in total are needed for a Top5);
+   - a cheaper trial is `--authors 3 --cards 2` (the selector needs at least as many cards as `--top`);
+   - `--top K` sets how many cards the selector ranks (default 5); for example 10 ideas after discussion:
+     `--authors 5 --cards 4 --top 10`;
+   - `--mode parallel` skips discussion and selection and delivers all N x M cards (for example 10 ideas:
+     `--authors 5 --cards 2 --mode parallel`); a single author is allowed in this mode. To run N authors as
+     subagents of this conversation instead of background CLI processes, use the `team` skill;
    - optional `--model`, `--effort`, and for Claude `--max-budget-usd` (per agent turn).
 4. **Engine.**
    - In Claude Code use `--engine claude`. It needs the `claude` CLI on PATH and logged in (if the CLI
@@ -70,8 +75,9 @@ long intervals.
   still producing invalid output after three attempts...). Fix the cause, then
   `python3 <skill folder>/scripts/multi.py resume --run-dir <run folder> --detach`. Finished turns are kept.
 - To see what a stage sends: `multi.py prompt --run-dir <run folder> --phase discuss --author author-02`.
-- When the status is `completed`, read `<run folder>/SUMMARY.md` and `IDEAS.json` (the Top5 cards in rank
-  order, each with the selector's reason) and report to the user in their language: the Top5 titles with
+- When the status is `completed`, read `<run folder>/SUMMARY.md` and `IDEAS.json` (multi mode: the Top-K cards
+  in rank order, each with the selector's reason; parallel mode: all cards) and report to the user in their
+  language: the selected (or all) titles with
   card ids and authors, the Top1 and why it was chosen, how many cards were revised or withdrawn, and the
   paths of `IDEAS.json`, `SUMMARY.md`, and each author's `IDEA.md` / `SEARCH_LOG.md` under
   `authors/<author>/work/out/`.

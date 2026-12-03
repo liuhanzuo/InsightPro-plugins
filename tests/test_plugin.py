@@ -15,7 +15,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 PLUGIN = ROOT / 'plugins' / 'insightpro'
-SKILLS = ['find-domain', 'search', 'ideate', 'multi']
+SKILLS = ['find-domain', 'search', 'ideate', 'multi', 'team']
 CLIENT = ROOT / 'src' / 'insightpro.py'
 sys.path.insert(0, str(ROOT / 'tools'))
 sys.path.insert(0, str(ROOT / 'src'))
@@ -67,7 +67,7 @@ class Layout(unittest.TestCase):
             self.assertTrue(desc.startswith('InsightPro:'), skill)
             self.assertLess(len(desc), 1024, f'{skill}: description too long')
             self.assertLess(len(body.splitlines()), 500, f'{skill}: SKILL.md over 500 lines')
-        for skill in ('ideate', 'multi'):
+        for skill in ('ideate', 'multi', 'team'):
             fields, _ = frontmatter(PLUGIN / 'skills' / skill / 'SKILL.md')
             self.assertEqual(fields.get('disable-model-invocation'), 'true', skill)
 
@@ -77,9 +77,24 @@ class Layout(unittest.TestCase):
                 self.assertNotIn('xiaoaojianghu', path.read_text(encoding='utf-8', errors='replace'), str(path))
 
     def test_vendored_tools_identical(self):
-        for name in ('web_search.py', 'library_client.py'):
-            self.assertEqual(sha(PLUGIN / 'skills' / 'multi' / 'scripts' / name),
-                             sha(PLUGIN / 'skills' / 'ideate' / 'scripts' / name), name)
+        for skill in ('multi', 'team'):
+            for name in ('web_search.py', 'library_client.py'):
+                self.assertEqual(sha(PLUGIN / 'skills' / skill / 'scripts' / name),
+                                 sha(PLUGIN / 'skills' / 'ideate' / 'scripts' / name), f'{skill}/{name}')
+
+    def test_team_copies_identical(self):
+        m, t = PLUGIN / 'skills' / 'multi', PLUGIN / 'skills' / 'team'
+        self.assertEqual(sha(t / 'scripts' / 'multi.py'), sha(m / 'scripts' / 'multi.py'), 'run tools/sync_client.sh')
+        for ref in (m / 'references').glob('*.md'):
+            self.assertEqual(sha(t / 'references' / ref.name), sha(ref), ref.name)
+
+    def test_author_subagent(self):
+        fields, body = frontmatter(PLUGIN / 'agents' / 'author.md')
+        self.assertEqual(fields.get('name'), 'author')
+        tools = [t.strip() for t in fields.get('tools', '').split(',')]
+        self.assertIn('Bash', tools); self.assertIn('WebSearch', tools)
+        self.assertNotIn('Agent', tools); self.assertNotIn('Task', tools); self.assertNotIn('SendMessage', tools)
+        self.assertIn('task file', body)
 
     def test_research_prompt_is_regenerated(self):
         import build_research_prompt as brp

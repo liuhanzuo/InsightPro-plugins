@@ -39,7 +39,8 @@ class Templates(unittest.TestCase):
         for name in ('discuss', 'respond', 'select'):
             tpl = multi.template(name)
             got = tpl.format(n_authors=6, n_total=30, n_peers=5, n_own=5, work='/work',
-                             author='{author}', own='{own}', domain='{domain}')
+                             author='{author}', own='{own}', domain='{domain}', top=5,
+                             order_rest='Order the other four by your recommendation. ')
             want = (ROOT / 'tools' / 'multi_sources' / f'{name}.md').read_text(encoding='utf-8')
             want = want.replace(b.OLD_CHANNEL, b.NEW_CHANNEL).replace('{{', '{').replace('}}', '}')
             self.assertEqual(got, want, name)
@@ -130,7 +131,53 @@ class Pipeline(unittest.TestCase):
     def test_rejects_too_few_cards(self):
         r = self.start(authors='2', cards='2')
         self.assertNotEqual(r.returncode, 0)
-        self.assertIn('authors x cards >= 5', r.stderr)
+        self.assertIn('--top 5 needs at least 5 cards', r.stderr)
+        r = self.start(authors='1', cards='5')
+        self.assertIn('at least 2 authors', r.stderr)
+
+    def test_parallel_mode(self):
+        r = run_cli('start', '--question', QUESTION, *DOMAIN, '--engine', 'fake', '--mode', 'parallel',
+                    '--authors', '1', '--cards', '3', '--run-dir', str(self.run_dir))
+        self.assertEqual(r.returncode, 0, r.stderr)
+        ideas = json.loads((self.run_dir / 'IDEAS.json').read_text())
+        self.assertEqual([i['id'] for i in ideas], ['c-001', 'c-002', 'c-003'])
+        self.assertFalse((self.run_dir / 'authors/author-01/discuss').exists())
+        self.assertFalse((self.run_dir / 'selector').exists())
+        prompt = (self.run_dir / 'authors/author-01/generate/attempt-01/prompt.md').read_text()
+        self.assertIn('you are the only author of this round', prompt)
+        self.assertIn('JSON array of length exactly 3', prompt)
+
+    def test_top_k(self):
+        r = run_cli('start', '--question', QUESTION, *DOMAIN, '--engine', 'fake', '--authors', '3', '--cards', '2',
+                    '--top', '3', '--run-dir', str(self.run_dir))
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual([i['rank'] for i in json.loads((self.run_dir / 'IDEAS.json').read_text())], [1, 2, 3])
+        prompt = (self.run_dir / 'selector/select/attempt-01/prompt.md').read_text()
+        self.assertIn('select a Top3 of research value', prompt)
+        self.assertIn('3 distinct active card IDs, with rank strictly 1 to 3.', prompt)
+        self.assertIn('Order the other two by your recommendation.', prompt)
+
+    def test_team_prepare_and_collect(self):
+        r = run_cli('team-prepare', '--question', QUESTION, *DOMAIN, '--authors', '2', '--cards', '2',
+                    '--run-dir', str(self.run_dir))
+        self.assertEqual(r.returncode, 0, r.stderr)
+        info = json.loads(r.stdout)
+        self.assertEqual([a['author'] for a in info['authors']], ['author-01', 'author-02'])
+        task = Path(info['authors'][0]['task_file']).read_text()
+        self.assertIn(f'cd {info["authors"][0]["work_dir"]} && ', task)
+        self.assertIn('you are one of 2 authors', task)
+        self.assertTrue((Path(info['authors'][0]['work_dir']) / 'tools' / 'web_search.py').is_file())
+        r = run_cli('team-collect', '--run-dir', str(self.run_dir))
+        self.assertEqual(r.returncode, 1)
+        self.assertEqual(sorted(json.loads(r.stdout)['problems']), ['author-01', 'author-02'])
+        for a in info['authors']:
+            out = Path(a['work_dir']) / 'out'
+            multi.save(out / 'IDEAS.json', [multi.FakeEngine.idea(a['author'] + str(i)) for i in range(2)])
+            (out / 'IDEA.md').write_text('x'); (out / 'SEARCH_LOG.md').write_text('x')
+        r = run_cli('team-collect', '--run-dir', str(self.run_dir))
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual(json.loads(r.stdout)['count'], 4)
+        self.assertIn('team runs are driven', run_cli('resume', '--run-dir', str(self.run_dir)).stderr)
 
     def test_refuses_existing_run(self):
         self.assertEqual(self.start().returncode, 0)
@@ -180,6 +227,10 @@ class Validators(unittest.TestCase):
         bad = json.loads(json.dumps(good)); bad['top5'][4]['card'] = ids[0]
         with self.assertRaisesRegex(ValueError, 'distinct'):
             multi.validate_selection(bad, ids)
+        three = {'top5': good['top5'][:3]}
+        multi.validate_selection(three, ids, top=3)
+        with self.assertRaisesRegex(ValueError, 'exactly 5'):
+            multi.validate_selection(three, ids)
 
     def test_generation(self):
         with tempfile.TemporaryDirectory() as tmp:
