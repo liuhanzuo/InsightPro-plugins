@@ -8,7 +8,7 @@ import subprocess
 import sys
 import unittest
 
-ROOT = Path(__file__).resolve().parent.parent
+ROOT = Path(__file__).resolve().parents[2]
 CORE = ROOT / 'core'
 PLUGINS = ROOT / 'plugins'
 HARNESSES = {
@@ -22,7 +22,7 @@ HARNESSES = {
 class PackagingTests(unittest.TestCase):
     def test_build_check_passes(self):
         proc = subprocess.run(
-            [sys.executable, str(ROOT / 'packaging' / 'build.py'), '--check'],
+            [sys.executable, str(ROOT / 'scripts' / 'build.py'), '--check'],
             capture_output=True,
             text=True,
             timeout=60,
@@ -49,9 +49,11 @@ class PackagingTests(unittest.TestCase):
         self.assertEqual(json.loads((HARNESSES['dsh'] / 'package.json').read_text())['version'], expected_version)
 
     def test_no_nested_clis_custom_agents_or_legacy_hosts(self):
+        self.assertFalse((ROOT / 'integrations').exists(), 'redundant integrations/ must stay merged in plugins/')
         for harness, pdir in HARNESSES.items():
             # Proposal non-goals: no custom agents/ dirs, no legacy multi.py orchestrator, no old hosts
             self.assertFalse((pdir / 'agents').exists(), f'{harness}: custom agents/ must not be shipped')
+            self.assertFalse((pdir / 'plugin-index.json').exists(), f'{harness}: unused plugin-index.json must not be shipped')
             skill_md = pdir / 'skills' / 'insightpro' / 'SKILL.md'
             self.assertTrue(skill_md.is_file(), f'{harness}: missing SKILL.md')
             raw = skill_md.read_bytes()

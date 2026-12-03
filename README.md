@@ -103,27 +103,29 @@ core/
   VERSION                          # Canonical Core & adapter version (0.3.0)
   metadata.json                    # Single source of truth for discovery metadata
   schemas/                         # Draft 2020-12 JSON Schemas
-  insightpro_core/                 # Python 3.9+ stdlib Core (client, web, ledger, store, schema, validator, cli, hooks)
-  bin/insightpro_cli.py            # CLI entrypoint
-  skills/insightpro/               # Shared Soft Core SKILL.md + references/
-integrations/
-  agy/                             # Antigravity manifest, PostToolUse hook, AGENTS.md
-  codex/                           # Codex manifest & adapter notes
-  claude-code/                     # Claude Code manifest & PostToolUse hook
-  dsh/                             # DeepSeek Harness zero-dep Cordis ESM SkillProvider
-packaging/build.py                 # Builds plugins/ deterministically & syncs marketplaces (--check supported)
-plugins/                           # Ready-to-install per-harness bundles built by packaging/build.py
+  insightpro_core/                 # Python 3.9+ stdlib Core (client, web, ledger, store, schema, validator, cli, hooks, __main__)
+  insightpro_cli.py                # CLI entrypoint
+  skills/insightpro/               # Shared Soft Core SKILL.md, references/, and per-harness adapters/*.md
+plugins/
+  agy/insightpro/                  # AGY adapter (plugin.json, hooks/, rules/) + synced Core skill
+  codex/insightpro/                # Codex adapter (.codex-plugin/plugin.json) + synced Core skill
+  claude-code/insightpro/          # Claude Code adapter (.claude-plugin/plugin.json, hooks/) + synced Core skill
+  dsh/dsh-plugin-insightpro/       # DeepSeek Harness zero-dep Cordis ESM SkillProvider + synced Core skill
+scripts/build.py                   # Syncs core/ into plugins/ in-place & updates marketplaces (--check supported)
 docs/
   ARCHITECTURE.md                  # Internal architecture & state invariants
   COMPATIBILITY.md                 # Per-harness test matrix, versions, and honest boundaries
-tests/                             # Unit, concurrency, security, packaging, hook & harness integration tests
+tests/
+  unit/                            # Fast isolated Core unit & contract tests
+  integration/                     # Hooks, build consistency, and 4-harness CLI / bridge tests
+  helpers/                         # Shared test helpers (DualProtocolBridge)
 ```
 
-Rebuild and test locally:
+Sync plugins and test locally:
 
 ```bash
-python3 packaging/build.py
-python3 packaging/build.py --check
+python3 scripts/build.py
+python3 scripts/build.py --check
 INSIGHTPRO_LIVE=1 python3 -m unittest discover -s tests -v
 ```
 

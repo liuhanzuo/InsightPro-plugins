@@ -820,10 +820,7 @@ class TaskStore:
 
         if cli_path is None:
             pkg_root = Path(__file__).resolve().parents[2]
-            if (pkg_root / 'insightpro_cli.py').is_file():
-                cli_path = pkg_root / 'insightpro_cli.py'
-            else:
-                cli_path = pkg_root / 'bin' / 'insightpro_cli.py'
+            cli_path = pkg_root / 'insightpro_cli.py'
         if references_dir is None:
             pkg_root = Path(__file__).resolve().parents[2]
             if (pkg_root.parent / 'references').is_dir():

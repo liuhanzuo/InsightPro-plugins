@@ -11,9 +11,9 @@ import threading
 import unittest
 from urllib.parse import parse_qs, urlsplit
 
-ROOT = Path(__file__).resolve().parent.parent
+ROOT = Path(__file__).resolve().parents[2]
 CORE = ROOT / 'core'
-CLI = CORE / 'bin' / 'insightpro_cli.py'
+CLI = CORE / 'insightpro_cli.py'
 if str(CORE) not in sys.path:
     sys.path.insert(0, str(CORE))
 
@@ -412,7 +412,7 @@ class KnowledgeMockTests(unittest.TestCase):
         try:
             os.environ['INSIGHTPRO_OPENALEX_BASE'] = f'{self.base}/oa'
             with self.assertRaises(UnsafeUrlError):
-                fetch_url('http://127.0.0.2:9/secret')
+                fetch_url('http://127.0.0.2:9/secret', out_dir=self.root)
             with self.assertRaises(UnsafeUrlError):
                 fetch_url(f'{self.base}/oa/redirect-private', task_dir=tdir)
 

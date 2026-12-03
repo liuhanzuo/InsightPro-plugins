@@ -662,6 +662,7 @@ def fetch_url(url, start=0, chars=18000, find=None, *, ledger=None, task_dir=Non
     upgraded URL.
     """
     url = https_upgrade(url)
+    _validate_public_url(url, resolve_dns=False)
     should_persist_cache = True
     if ledger is not None and not ledger.enabled:
         should_persist_cache = False
