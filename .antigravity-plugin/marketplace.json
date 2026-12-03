@@ -1,0 +1,30 @@
+{
+  "name": "insightpro",
+  "displayName": "InsightPro",
+  "description": "Research domains, insights, problems, papers, and validated ideation",
+  "owner": {
+    "name": "liuhanzuo"
+  },
+  "metadata": {
+    "version": "0.3.0",
+    "description": "Research domains, insights, problems, papers, and validated ideation"
+  },
+  "plugins": [
+    {
+      "name": "insightpro",
+      "displayName": "InsightPro",
+      "version": "0.3.0",
+      "description": "Research domains, insights, problems, papers, and validated ideation",
+      "author": {
+        "name": "liuhanzuo"
+      },
+      "homepage": "https://lab.einsia.ai/insightpro",
+      "repository": "https://github.com/liuhanzuo/InsightPro-plugins",
+      "source": {
+        "type": "archive",
+        "url": "https://raw.githubusercontent.com/liuhanzuo/InsightPro-plugins/lchen/.antigravity-plugin/dist/insightpro.zip",
+        "sha256": "ff20ed64f61c0f6d30b87818c46699389c6ad2b966b4f85e46798c8a4cb900b9"
+      }
+    }
+  ]
+}

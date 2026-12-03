@@ -1,0 +1,78 @@
+{
+  "format": 1,
+  "title": {
+    "en": "InsightPro DSH Plugin Market",
+    "zh-cn": "InsightPro DSH 插件市场"
+  },
+  "description": {
+    "en": "Official DeepSeek Harness (DSH) plugin index for InsightPro.",
+    "zh-cn": "InsightPro 的官方 DeepSeek Harness (DSH) 插件索引。"
+  },
+  "metadata": {
+    "categories": {
+      "research": {
+        "title": {
+          "en": "Research & Literature",
+          "zh-cn": "科研与文献"
+        }
+      }
+    },
+    "labels": {
+      "official": {
+        "title": {
+          "en": "Official",
+          "zh-cn": "官方"
+        }
+      }
+    },
+    "sortKeys": {}
+  },
+  "plugins": [
+    {
+      "name": "dsh-plugin-insightpro",
+      "title": {
+        "en": "InsightPro",
+        "zh-cn": "InsightPro"
+      },
+      "description": {
+        "en": "Research domains, insights, problems, papers, and validated ideation",
+        "zh-cn": "科研领域检索、洞察与开放问题分析、文献查新与三层确定性校验工作流"
+      },
+      "author": "liuhanzuo",
+      "homepage": "https://lab.einsia.ai/insightpro",
+      "repository": {
+        "url": "https://github.com/liuhanzuo/InsightPro-plugins",
+        "directory": "plugins/dsh/dsh-plugin-insightpro"
+      },
+      "metadata": {
+        "category": "research",
+        "keywords": [
+          "research",
+          "literature",
+          "idea-generation",
+          "scientific-discovery",
+          "insights",
+          "papers"
+        ],
+        "labels": [
+          "official"
+        ]
+      },
+      "versions": [
+        {
+          "version": "0.3.0",
+          "publishTimestamp": 1796311833,
+          "source": {
+            "type": "git",
+            "url": "https://github.com/liuhanzuo/InsightPro-plugins",
+            "commit": "94d923ca3691c863788a917e5d5e450aa3d08cbf",
+            "path": "plugins/dsh/dsh-plugin-insightpro"
+          },
+          "engines": {
+            "dsh": ">=0.2.0-rc.1 <0.3.0"
+          }
+        }
+      ]
+    }
+  ]
+}

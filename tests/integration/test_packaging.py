@@ -96,14 +96,51 @@ class PackagingTests(unittest.TestCase):
                     self.assertTrue((skill / rel).is_file(), f'{name}: {doc.name} points at missing {rel}')
 
     def test_marketplaces_point_to_packaged_targets(self):
+        import re
+
+        expected_version = (CORE / 'VERSION').read_text(encoding='utf-8').strip()
+
+        # Claude Code
         cm = json.loads((ROOT / '.claude-plugin' / 'marketplace.json').read_text())
-        xm = json.loads((ROOT / '.agents' / 'plugins' / 'marketplace.json').read_text())
         csrc = cm['plugins'][0]['source']
-        xsrc = xm['plugins'][0]['source']['path']
         self.assertEqual(csrc, './plugins/claude-code/insightpro')
-        self.assertEqual(xsrc, './plugins/codex/insightpro')
+        self.assertEqual(cm['plugins'][0]['version'], expected_version)
         self.assertTrue((ROOT / csrc / '.claude-plugin' / 'plugin.json').is_file())
+
+        # Codex
+        xm = json.loads((ROOT / '.agents' / 'plugins' / 'marketplace.json').read_text())
+        xsrc = xm['plugins'][0]['source']['path']
+        self.assertEqual(xsrc, './plugins/codex/insightpro')
         self.assertTrue((ROOT / xsrc / '.codex-plugin' / 'plugin.json').is_file())
+
+        # AGY workspace discovery (.agents/plugins.json) + remote archive catalog (.antigravity-plugin/marketplace.json)
+        agy_ws = json.loads((ROOT / '.agents' / 'plugins.json').read_text())
+        self.assertIn({'path': 'plugins/agy'}, agy_ws.get('entries', []))
+        self.assertTrue((ROOT / 'plugins' / 'agy' / 'insightpro' / 'plugin.json').is_file())
+
+        agy_zip = ROOT / '.antigravity-plugin' / 'dist' / 'insightpro.zip'
+        self.assertTrue(agy_zip.is_file())
+        agy_mp = json.loads((ROOT / '.antigravity-plugin' / 'marketplace.json').read_text())
+        agy_entry = agy_mp['plugins'][0]
+        self.assertEqual(agy_entry['name'], 'insightpro')
+        self.assertEqual(agy_entry['version'], expected_version)
+        self.assertEqual(agy_entry['source']['type'], 'archive')
+        self.assertTrue(agy_entry['source']['url'].startswith('https://'))
+        self.assertTrue(agy_entry['source']['url'].endswith('/.antigravity-plugin/dist/insightpro.zip'))
+        self.assertEqual(agy_entry['source']['sha256'], hashlib.sha256(agy_zip.read_bytes()).hexdigest())
+
+        # DSH Format 1 plugin market index (.dsh/plugin-market-index.json)
+        dsh_pkg = json.loads((HARNESSES['dsh'] / 'package.json').read_text())
+        dm = json.loads((ROOT / '.dsh' / 'plugin-market-index.json').read_text())
+        self.assertEqual(dm['format'], 1)
+        dsh_entry = dm['plugins'][0]
+        self.assertEqual(dsh_entry['name'], 'dsh-plugin-insightpro')
+        dsh_ver = dsh_entry['versions'][0]
+        self.assertEqual(dsh_ver['version'], expected_version)
+        self.assertEqual(dsh_ver['source']['type'], 'git')
+        self.assertRegex(dsh_ver['source']['commit'], r'^[0-9a-f]{40}$')
+        self.assertEqual(dsh_ver['source']['path'], 'plugins/dsh/dsh-plugin-insightpro')
+        self.assertEqual(dsh_ver['engines']['dsh'], dsh_pkg['engines']['dsh'])
 
 
 if __name__ == '__main__':

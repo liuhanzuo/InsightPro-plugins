@@ -31,20 +31,55 @@ NODE_BIN = _resolve_cli('node')
 class HarnessIntegrationTests(unittest.TestCase):
     @unittest.skipUnless(AGY_BIN, 'agy CLI not installed')
     def test_agy_strict_plugin_validate(self):
+        targets = (
+            PLUGINS / 'agy' / 'insightpro',
+            ROOT / '.antigravity-plugin' / 'dist' / 'insightpro.zip',
+        )
+        for target in targets:
+            proc = subprocess.run(
+                [AGY_BIN, 'plugin', 'validate', str(target), '--strict', '--json'],
+                capture_output=True,
+                text=True,
+                timeout=60,
+            )
+            self.assertEqual(proc.returncode, 0, f'{target}: {proc.stderr}\n{proc.stdout}')
+            data = json.loads(proc.stdout)
+            self.assertEqual(data['name'], 'insightpro')
+            self.assertEqual(data['components']['skills'], 1)
+            self.assertEqual(data['components']['hooks'], 1)
+            self.assertEqual(data['components']['rules'], 1)
+            errs = [f for f in data.get('findings', []) if f.get('severity') in ('error', 'warning')]
+            self.assertEqual(errs, [], data)
+
+    @unittest.skipUnless(
+        AGY_BIN
+        and os.environ.get('INSIGHTPRO_LIVE') == '1'
+        and os.environ.get('INSIGHTPRO_VERIFY_REMOTE_MARKETPLACE') == '1',
+        'set INSIGHTPRO_LIVE=1 and INSIGHTPRO_VERIFY_REMOTE_MARKETPLACE=1 after pushing archive to origin',
+    )
+    def test_agy_remote_marketplace_validate(self):
+        clean_env = {
+            k: v
+            for k, v in os.environ.items()
+            if k not in ('http_proxy', 'https_proxy', 'HTTP_PROXY', 'HTTPS_PROXY', 'all_proxy', 'ALL_PROXY')
+        }
         proc = subprocess.run(
-            [AGY_BIN, 'plugin', 'validate', str(PLUGINS / 'agy' / 'insightpro'), '--strict', '--json'],
+            [AGY_BIN, 'plugin', 'validate', str(ROOT / '.antigravity-plugin' / 'marketplace.json'), '--strict', '--json'],
             capture_output=True,
             text=True,
-            timeout=60,
+            env=clean_env,
+            timeout=120,
         )
         self.assertEqual(proc.returncode, 0, proc.stderr + proc.stdout)
         data = json.loads(proc.stdout)
-        self.assertEqual(data['name'], 'insightpro')
-        self.assertEqual(data['components']['skills'], 1)
-        self.assertEqual(data['components']['hooks'], 1)
-        self.assertEqual(data['components']['rules'], 1)
-        errs = [f for f in data.get('findings', []) if f.get('severity') in ('error', 'warning')]
-        self.assertEqual(errs, [], data)
+        self.assertEqual(data.get('findings', []), [], data)
+        self.assertEqual(len(data.get('plugins', [])), 1, data)
+        plug = data['plugins'][0]
+        errs = [f for f in plug.get('findings', []) if f.get('severity') in ('error', 'warning')]
+        self.assertEqual(errs, [], plug)
+        self.assertEqual(plug['components']['skills'], 1)
+        self.assertEqual(plug['components']['hooks'], 1)
+        self.assertEqual(plug['components']['rules'], 1)
 
     @unittest.skipUnless(CODEX_BIN, 'codex CLI not installed')
     def test_codex_isolated_marketplace_and_plugin_install(self):
@@ -161,6 +196,48 @@ console.log(JSON.stringify({{ listed, got }}));
         self.assertIn('## Resolved DSH Runtime Paths', content)
         self.assertIn('insightpro_cli.py', content)
         self.assertIn('Direct Lookup', content)
+
+    @unittest.skipUnless(NODE_BIN and DSH_BIN, 'node and dsh CLI required for DSH market index contract test')
+    def test_dsh_market_index_validator_contract(self):
+        market_mod = (
+            Path(DSH_BIN).resolve().parents[1]
+            / 'node_modules'
+            / '@deepseek-ai'
+            / 'dsh-plugin-market-index'
+            / 'lib'
+            / 'index.js'
+        )
+        self.assertTrue(market_mod.is_file(), f'Missing @deepseek-ai/dsh-plugin-market-index at {market_mod}')
+        mp_cfg = json.loads((ROOT / 'scripts' / 'marketplace_config.json').read_text(encoding='utf-8'))
+        expected_version = (ROOT / 'core' / 'VERSION').read_text(encoding='utf-8').strip()
+        index_url = (
+            f'https://raw.githubusercontent.com/liuhanzuo/InsightPro-plugins/{mp_cfg["gitRef"]}/.dsh/plugin-market-index.json'
+        )
+        index_path = ROOT / '.dsh' / 'plugin-market-index.json'
+        script = f"""
+import fs from 'node:fs';
+const mod = await import({json.dumps(market_mod.as_uri())});
+const raw = JSON.parse(fs.readFileSync({json.dumps(str(index_path))}, 'utf8'));
+const parsed = mod.parseMarketIndex(raw, {json.dumps(index_url)});
+const plugin = parsed.plugins[0];
+const target = mod.marketInstallTarget(plugin.name, plugin.versions[0]);
+console.log(JSON.stringify({{ format: parsed.format, name: plugin.name, version: plugin.versions[0].version, target }}));
+"""
+        proc = subprocess.run(
+            [NODE_BIN, '--input-type=module', '-e', script],
+            capture_output=True,
+            text=True,
+            timeout=30,
+        )
+        self.assertEqual(proc.returncode, 0, proc.stderr + proc.stdout)
+        out = json.loads(proc.stdout)
+        self.assertEqual(out['format'], 1)
+        self.assertEqual(out['name'], 'dsh-plugin-insightpro')
+        self.assertEqual(out['version'], expected_version)
+        self.assertEqual(
+            out['target']['spec'],
+            f'git+https://github.com/liuhanzuo/InsightPro-plugins.git#{mp_cfg["dshCommit"]}&path:/plugins/dsh/dsh-plugin-insightpro',
+        )
 
     @unittest.skipUnless(
         os.environ.get('INSIGHTPRO_SIM_HARNESS') == '1' and CODEX_BIN and CLAUDE_BIN and DSH_BIN,
