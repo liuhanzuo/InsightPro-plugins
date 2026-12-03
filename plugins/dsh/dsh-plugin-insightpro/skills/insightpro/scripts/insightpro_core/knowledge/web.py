@@ -10,7 +10,7 @@ import subprocess
 import tempfile
 import time
 from urllib.error import HTTPError
-from urllib.parse import urlencode, urljoin, urlsplit
+from urllib.parse import urlencode, urljoin, urlsplit, urlunsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 import xml.etree.ElementTree as ET
 
@@ -86,6 +86,34 @@ def _reading_cache_dir(task_dir=None, out_dir=None):
         base = Path(os.environ.get('INSIGHTPRO_READING_OUT', '.insightpro/reading')) / 'reading_cache'
     base.mkdir(parents=True, exist_ok=True)
     return base
+
+
+def https_upgrade(url):
+    """Rewrite a plain ``http://`` URL to ``https://`` (scheme only, everything else unchanged).
+
+    Scholarly indexes still hand out http links (arXiv Atom ids such as ``http://arxiv.org/abs/...``,
+    Crossref ``http://dx.doi.org/...``, some OpenAlex landing pages). Fetching them over HTTPS keeps the
+    HTTPS-only source policy while letting agents fetch result URLs exactly as returned. Override origins
+    (local mirrors and tests configured through the ``INSIGHTPRO_*_BASE`` variables) are left untouched.
+    """
+    text = str(url or '').strip()
+    parts = urlsplit(text)
+    if parts.scheme.lower() != 'http' or not parts.netloc:
+        return text
+    if (parts.scheme.lower(), parts.netloc.lower()) in _allowed_override_origins():
+        return text
+    return urlunsplit(('https', parts.netloc, parts.path, parts.query, parts.fragment))
+
+
+def _https_paper(row):
+    """Copy of a result row with its link fields upgraded by https_upgrade()."""
+    if not isinstance(row, dict):
+        return row
+    out = dict(row)
+    for key in ('url', 'pdf_url', 'landing_page_url'):
+        if isinstance(out.get(key), str):
+            out[key] = https_upgrade(out[key])
+    return out
 
 
 def _validate_public_url(url, *, resolve_dns=True):
@@ -428,6 +456,7 @@ def search_web(query, source='arxiv', limit=8, sort='relevance', *, ledger=None,
     else:
         raise ValueError(f'Unsupported scholarly search source: {source!r}')
 
+    out['papers'] = [_https_paper(p) for p in out['papers']]
     if ledger and ledger.enabled:
         ev = ledger.register_evidence(
             source_type='arxiv' if source == 'arxiv' else 'web',
@@ -546,6 +575,7 @@ def citing_papers(ref, limit=12, *, ledger=None, timeout=60):
     for name, fn in (('openalex', _citing_openalex), ('semanticscholar', _citing_s2)):
         try:
             work, url, total, rows = fn(ref.strip(), limit, ledger=ledger, timeout=timeout)
+            work, rows = _https_paper(work), [_https_paper(r) for r in rows]
             out = {
                 'cited_paper': work,
                 'source': name,
@@ -626,7 +656,12 @@ def _store_cached_reading(cache_dir, url, text, meta):
 
 
 def fetch_url(url, start=0, chars=18000, find=None, *, ledger=None, task_dir=None, out_dir=None, timeout=60):
-    """Fetch HTML or PDF text in bounded character ranges with atomic content cache and ledger recording."""
+    """Fetch HTML or PDF text in bounded character ranges with atomic content cache and ledger recording.
+
+    Plain http:// URLs are fetched over https:// (see https_upgrade); the result and the ledger carry the
+    upgraded URL.
+    """
+    url = https_upgrade(url)
     should_persist_cache = True
     if ledger is not None and not ledger.enabled:
         should_persist_cache = False

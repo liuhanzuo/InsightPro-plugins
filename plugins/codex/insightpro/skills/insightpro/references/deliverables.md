@@ -1,6 +1,11 @@
 # Deliverables, Schemas, and Three-Layer Validation
 
-## 1. Idea Card Schema (`core/schemas/idea_card.schema.json`)
+## 1. Idea Card Schema (`scripts/schemas/idea_card.schema.json`)
+
+Schemas live in this skill's `scripts/schemas/` folder, next to `insightpro_cli.py`:
+`idea_card.schema.json` for cards, `review.schema.json` for `critique`, `revision_response` and `selection`
+reviews (read it before writing a review file for `save-review`), plus `evidence_record`, `task` and
+`validation_report`.
 
 Every saved Idea Card requires all 8 core fields (non-empty) plus optional Core provenance metadata:
 
