@@ -190,6 +190,23 @@ POOL = [{'card_id': f'c-00{i}', 'author': f'author-0{(i + 1) // 2}', 'idea': dic
         for i in range(1, 7)]
 
 
+class Usage(unittest.TestCase):
+    def test_cumulative_costs_counted_once_per_session(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            r = Path(tmp)
+            for path, session, cost in (('authors/a1/generate/attempt-01', 's1', 4.0),
+                                        ('authors/a1/discuss/attempt-01', 's1', 4.5),
+                                        ('authors/a1/discuss/attempt-02', 's1', 4.6),
+                                        ('authors/a2/generate/attempt-01', 's2', 3.0),
+                                        ('selector/select/attempt-01', 's3', 1.0)):
+                multi.save(r / path / 'result.json', {'session': session, 'cost_usd': cost,
+                                                     'usage': {'output_tokens': int(cost * 10)}})
+            u = multi.usage_report(r)
+            self.assertEqual(u['sessions'], 3)
+            self.assertAlmostEqual(u['cost_usd'], 8.6)
+            self.assertEqual(u['tokens']['output_tokens'], 46 + 30 + 10)
+
+
 class Validators(unittest.TestCase):
     authors = ['author-01', 'author-02', 'author-03']
     idea = IDEA

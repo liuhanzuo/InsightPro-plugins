@@ -116,6 +116,37 @@ def authors_of(cfg):
     return [f'author-{i:02d}' for i in range(1, cfg['authors'] + 1)]
 
 
+def usage_report(root):
+    """Spend per agent session. Both CLIs report cumulative figures for a resumed session (Claude's
+    total_cost_usd and Codex's token usage include earlier turns), so take the last value per session."""
+    root = Path(root)
+    sessions = {}
+    for f in sorted(root.glob('**/attempt-*/result.json')):
+        r = read(f, {})
+        key = r.get('session') or str(f.parent.parent)
+        cur = sessions.setdefault(key, {'cost_usd': 0.0, 'tokens': {}})
+        if r.get('cost_usd') is not None:
+            cur['cost_usd'] = max(cur['cost_usd'], float(r['cost_usd']))
+        for k, v in (r.get('usage') or {}).items():
+            if isinstance(v, (int, float)):
+                cur['tokens'][k] = max(cur['tokens'].get(k, 0), v)
+    total = {'sessions': len(sessions), 'cost_usd': round(sum(v['cost_usd'] for v in sessions.values()), 2), 'tokens': {}}
+    for v in sessions.values():
+        for k, n in v['tokens'].items():
+            total['tokens'][k] = total['tokens'].get(k, 0) + n
+    return total
+
+
+def usage_line(root):
+    u = usage_report(root)
+    parts = [f'{u["sessions"]} agent sessions']
+    if u['cost_usd']:
+        parts.append(f'about ${u["cost_usd"]:.2f} as reported by the CLI')
+    if u['tokens']:
+        parts.append(', '.join(f'{k} {v:,}' for k, v in u['tokens'].items() if v))
+    return '; '.join(parts)
+
+
 def log(run, message):
     line = f'[{now()}] {message}'
     print(line, flush=True)
@@ -699,6 +730,7 @@ class Run:
                  f'started {self.cfg["created"]}, finished {now()}',
                  f'- Cards: {len(pool)} generated; {actions.count("revise")} revised, {actions.count("retain")} retained, '
                  f'{actions.count("withdraw")} withdrawn; {len(final)} active',
+                 f'- Spend: {usage_line(self.root)}',
                  '', f'## Selector Top{len(top5)}', '']
         for r in top5:
             card = final[r['card']]
@@ -715,7 +747,8 @@ class Run:
         lines = [f'# {title}', '', f'- Question: {self.cfg["question"]}',
                  f'- Domain: {self.cfg["domain_name"]} (`{self.cfg["domain"]}`)',
                  f'- {self.cfg["authors"]} independent authors x {self.cfg["cards"]} ideas = {len(pool)} ideas '
-                 f'(no discussion or selection); finished {now()}', '', '## Ideas', '']
+                 f'(no discussion or selection); finished {now()}', f'- Spend: {usage_line(self.root)}', '',
+                 '## Ideas', '']
         for c in pool:
             lines.append(f'- **{c["idea"].get("title")}** (`{c["card_id"]}`, {c["author"]})')
         lines += ['', 'Files: `IDEAS.json` (all ideas, with card id and author), `generation.json`; each author\'s '
@@ -879,6 +912,7 @@ def cmd_status(a):
           f'; engine: {cfg["engine"]}; {cfg["authors"]} authors x {cfg["cards"]} cards')
     print(f'status: {st.get("status", "new")}{" (process alive)" if alive else ""}; phase: {st.get("phase", "-")}; '
           f'updated: {st.get("updated", "-")}')
+    print(f'spend so far: {usage_line(root)}')
     if st.get('error'):
         print(f'error: {st["error"]}')
     for phase in (PHASES if cfg.get('mode', 'multi') == 'multi' else ['generate']):
