@@ -450,6 +450,33 @@ class KnowledgeMockTests(unittest.TestCase):
                 os.environ['INSIGHTPRO_OPENALEX_BASE'] = old_oa
 
 
+class HttpsUpgradeTests(unittest.TestCase):
+    """Indexes return http:// links (arXiv Atom ids, Crossref dx.doi.org); the HTTPS-only fetcher must accept them."""
+
+    def test_https_upgrade_and_matching(self):
+        from insightpro_core.knowledge.web import _https_paper, https_upgrade
+        from insightpro_core.evidence.ledger import normalize_url_for_match
+        self.assertEqual(https_upgrade('http://arxiv.org/abs/2401.12345v2'), 'https://arxiv.org/abs/2401.12345v2')
+        self.assertEqual(https_upgrade('http://dx.doi.org/10.1/x?a=1#f'), 'https://dx.doi.org/10.1/x?a=1#f')
+        for unchanged in ('https://arxiv.org/abs/1', 'ftp://example.org/x', '', 'not a url'):
+            self.assertEqual(https_upgrade(unchanged), unchanged)
+        row = _https_paper({'title': 't', 'url': 'http://arxiv.org/abs/1', 'pdf_url': 'http://arxiv.org/pdf/1'})
+        self.assertEqual((row['url'], row['pdf_url']), ('https://arxiv.org/abs/1', 'https://arxiv.org/pdf/1'))
+        self.assertEqual(normalize_url_for_match('http://arxiv.org/abs/1/'), normalize_url_for_match('https://ARXIV.org/abs/1'))
+
+    def test_override_origins_keep_http(self):
+        from insightpro_core.knowledge.web import https_upgrade
+        old = os.environ.get('INSIGHTPRO_ARXIV_BASE')
+        os.environ['INSIGHTPRO_ARXIV_BASE'] = 'http://127.0.0.1:8123/arxiv/query'
+        try:
+            self.assertEqual(https_upgrade('http://127.0.0.1:8123/arxiv/abs/1'), 'http://127.0.0.1:8123/arxiv/abs/1')
+        finally:
+            if old is None:
+                os.environ.pop('INSIGHTPRO_ARXIV_BASE')
+            else:
+                os.environ['INSIGHTPRO_ARXIV_BASE'] = old
+
+
 @unittest.skipUnless(os.environ.get('INSIGHTPRO_LIVE') == '1', 'set INSIGHTPRO_LIVE=1 for live API E2E check')
 class KnowledgeLiveE2ETests(unittest.TestCase):
     def setUp(self):

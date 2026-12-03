@@ -81,6 +81,18 @@ class PackagingTests(unittest.TestCase):
                     self.assertNotIn('claude -p', code, str(f))
             self.assertFalse((pdir / 'skills' / 'insightpro' / 'scripts' / 'multi.py').exists(), harness)
 
+    def test_packaged_docs_reference_existing_files(self):
+        """Paths that SKILL.md and references/*.md tell agents to open must exist inside every bundle."""
+        import re
+        pattern = re.compile(r'`((?:core|scripts|references)/[A-Za-z0-9_./-]+\.(?:json|md|py))`')
+        for name, bundle in HARNESSES.items():
+            skill = bundle / 'skills' / 'insightpro'
+            docs = [skill / 'SKILL.md', *sorted((skill / 'references').glob('*.md'))]
+            for doc in docs:
+                for rel in pattern.findall(doc.read_text(encoding='utf-8')):
+                    self.assertFalse(rel.startswith('core/'), f'{name}: {doc.name} points at repo-only path {rel}')
+                    self.assertTrue((skill / rel).is_file(), f'{name}: {doc.name} points at missing {rel}')
+
     def test_marketplaces_point_to_packaged_targets(self):
         cm = json.loads((ROOT / '.claude-plugin' / 'marketplace.json').read_text())
         xm = json.loads((ROOT / '.agents' / 'plugins' / 'marketplace.json').read_text())

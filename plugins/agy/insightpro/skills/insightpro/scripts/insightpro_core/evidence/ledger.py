@@ -29,14 +29,20 @@ class EvidenceIntegrityError(ValueError):
 
 
 def normalize_url_for_match(url):
-    """Canonicalize an HTTP(S) URL cleanly for paper/source matching."""
+    """Canonicalize an HTTP(S) URL cleanly for paper/source matching.
+
+    http and https count as the same source: indexes return http links that the fetcher reads over https.
+    """
     if not url or not isinstance(url, str):
         return ''
     parts = urlsplit(url.strip())
+    scheme = parts.scheme.lower()
+    if scheme == 'http':
+        scheme = 'https'
     host = (parts.netloc or '').lower()
     path = (parts.path or '').rstrip('/')
     query = f'?{parts.query}' if parts.query else ''
-    return f'{parts.scheme.lower()}://{host}{path}{query}'
+    return f'{scheme}://{host}{path}{query}'
 
 
 class EvidenceLedger:
