@@ -8,8 +8,12 @@
     "index.js",
     "cordis.patch.yml",
     "skills",
-    "README.md"
+    "README.md",
+    "LICENSE"
   ],
+  "author": {
+    "name": "liuhanzuo"
+  },
   "license": "MIT",
   "homepage": "https://lab.einsia.ai/insightpro",
   "repository": {

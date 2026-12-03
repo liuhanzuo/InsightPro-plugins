@@ -3,9 +3,9 @@
   "schema_version": "1.0.0",
   "adapter": "codex",
   "adapter_version": "0.3.0",
-  "source_tree_sha256": "39ba6c8d129caa8a5e1e070f32a60d7a88ae4cfa267b39b6a416552d2f84a347",
+  "source_tree_sha256": "16e17750a10b200b571866bd45c301a467260a126ab96898a164da3b490c1abf",
   "files": {
-    ".codex-plugin/plugin.json": "a55dab7af448e070f8427c8cbe6f511b496f79cd29bed24f341cb69b3d96b9be",
+    ".codex-plugin/plugin.json": "4ad957f4a22651eec7e70178b98f959a16a55283fce50ee6833a14167c10266d",
     "LICENSE": "065d8cdd099d0d069cceafcfbee435d9b9e67cf9e7e072e4dd7b66b1aa17386f",
     "skills/insightpro/SKILL.md": "400f40c7cfb8bef57191c4cb141b9ea49c2018bfc6a8aae32e2aea13d9d69603",
     "skills/insightpro/references/blueprint.md": "b53333d72edcc8656d6942af045dbe802ab20bba89a6c2d02b13f27c03c75c7b",
