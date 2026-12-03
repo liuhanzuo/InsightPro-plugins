@@ -3,9 +3,7 @@
   "schema_version": "1.0.0",
   "adapter": "claude-code",
   "adapter_version": "0.3.0",
-  "source_tree_sha256": "e42a907cd6efdcb23ef8f420dd6aaffae7ced3b0a5c3bcbcb55120568bfeb805",
-  "git_head": "5d66aae",
-  "git_dirty": true,
+  "source_tree_sha256": "b2e7a3c24e80e8a8598a07e73cc33fbc81e2930978546ac84ca5f8efa2e71185",
   "files": {
     ".claude-plugin/plugin.json": "52a71e6a08e6aa354d59caf52fa26ae58d4caeb2a214706b9b1aa6407e11a72a",
     "LICENSE": "065d8cdd099d0d069cceafcfbee435d9b9e67cf9e7e072e4dd7b66b1aa17386f",

@@ -12,14 +12,19 @@ import argparse
 import hashlib
 import json
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import sys
 import tempfile
+from urllib.parse import urlsplit
+import zipfile
 
 ROOT = Path(__file__).resolve().parent.parent
 CORE = ROOT / 'core'
 PLUGINS = ROOT / 'plugins'
+SCRIPTS = ROOT / 'scripts'
+MARKETPLACE_CONFIG_PATH = SCRIPTS / 'marketplace_config.json'
 
 if str(CORE) not in sys.path:
     sys.path.insert(0, str(CORE))
@@ -33,6 +38,16 @@ TARGETS = {
     'dsh': PLUGINS / 'dsh' / 'dsh-plugin-insightpro',
 }
 
+MARKETPLACE_PATHS = (
+    '.claude-plugin/marketplace.json',
+    '.agents/plugins/marketplace.json',
+    '.agents/plugins.json',
+    '.antigravity-plugin/marketplace.json',
+    '.antigravity-plugin/dist/insightpro.zip',
+    '.dsh/plugin-market-index.json',
+)
+
+COMMIT_SHA_RE = re.compile(r'^[0-9a-f]{40}$')
 IGNORE_PATTERNS = shutil.ignore_patterns('__pycache__', '*.pyc', '*.pyo', '.DS_Store')
 
 
@@ -40,26 +55,28 @@ def load_core_metadata():
     return json.loads((CORE / 'metadata.json').read_text(encoding='utf-8'))
 
 
-def git_provenance():
-    head = 'unknown'
-    dirty = True
-    try:
-        out = subprocess.check_output(
-            ['git', '-C', str(ROOT), 'rev-parse', '--short', 'HEAD'],
-            stderr=subprocess.DEVNULL,
-            text=True,
-        ).strip()
-        if out:
-            head = out
-        st = subprocess.check_output(
-            ['git', '-C', str(ROOT), 'status', '--porcelain'],
-            stderr=subprocess.DEVNULL,
-            text=True,
-        ).strip()
-        dirty = bool(st)
-    except Exception:
-        pass
-    return head, dirty
+def load_marketplace_config(config_path=MARKETPLACE_CONFIG_PATH):
+    cfg = json.loads(config_path.read_text(encoding='utf-8'))
+    git_ref = str(cfg.get('gitRef', '')).strip()
+    if not git_ref:
+        raise ValueError(f'{config_path}: gitRef must be a non-empty string')
+    commit = str(cfg.get('dshCommit', '')).strip()
+    if not COMMIT_SHA_RE.match(commit):
+        raise ValueError(f'{config_path}: dshCommit must be a 40-hex-digit lowercase commit SHA')
+    ts = cfg.get('dshPublishTimestamp')
+    if isinstance(ts, bool) or not isinstance(ts, int) or ts < 0 or ts >= 10**11:
+        raise ValueError(f'{config_path}: dshPublishTimestamp must be an integer Unix seconds in [0, 10^11)')
+    return {'gitRef': git_ref, 'dshCommit': commit, 'dshPublishTimestamp': ts}
+
+
+def _github_raw_base(repo_url, git_ref):
+    parts = urlsplit(str(repo_url).strip())
+    if parts.scheme != 'https' or parts.netloc.lower() != 'github.com':
+        raise ValueError(f'Expected https://github.com/<owner>/<repo> URL, got {repo_url!r}')
+    segs = [s for s in parts.path.strip('/').split('/') if s]
+    if len(segs) < 2:
+        raise ValueError(f'Expected owner/repo path in {repo_url!r}')
+    return f'https://raw.githubusercontent.com/{segs[0]}/{segs[1]}/{git_ref}'
 
 
 def _is_generated_target_rel(harness, rel_posix):
@@ -148,7 +165,10 @@ def stamp_manifest(path, meta, *, extra_updates=None):
         data['author'] = dict(meta['author'])
     if 'repository' in data:
         if isinstance(data['repository'], dict):
-            data['repository'] = {'type': 'git', 'url': f'git+{meta["repository"]}.git'}
+            repo_obj = dict(data['repository'])
+            repo_obj['type'] = 'git'
+            repo_obj['url'] = f'git+{meta["repository"]}.git'
+            data['repository'] = repo_obj
         else:
             data['repository'] = meta['repository']
     if extra_updates:
@@ -193,7 +213,7 @@ def sync_core_skill_and_scripts(skill_dst, harness, meta):
     )
 
 
-def sync_target(harness, dst_dir, head, dirty, meta):
+def sync_target(harness, dst_dir, meta):
     if not dst_dir.is_dir():
         raise FileNotFoundError(f'Missing plugin adapter directory for {harness}: {dst_dir}')
 
@@ -261,15 +281,37 @@ def sync_target(harness, dst_dir, head, dirty, meta):
         'adapter': harness,
         'adapter_version': CORE_VERSION,
         'source_tree_sha256': compute_source_tree_sha256(harness, dst_dir),
-        'git_head': head,
-        'git_dirty': dirty,
         'files': file_hashes,
     }
     write_json(skill_dst / 'resources' / 'build_manifest.json', manifest)
 
 
-def sync_marketplaces(root_dir=ROOT, meta=None):
+def build_agy_archive(agy_plugin_dir, zip_path):
+    """Build a deterministic `.zip` archive of the packaged AGY plugin and return `(zip_path, sha256_hex)`."""
+    zip_path.parent.mkdir(parents=True, exist_ok=True)
+    files = []
+    for p in sorted(agy_plugin_dir.rglob('*')):
+        if not p.is_file() or '__pycache__' in p.parts or p.suffix in ('.pyc', '.pyo') or p.name == '.DS_Store':
+            continue
+        files.append((p.relative_to(agy_plugin_dir).as_posix(), p))
+    files.sort(key=lambda item: item[0])
+
+    with zipfile.ZipFile(zip_path, 'w', compression=zipfile.ZIP_DEFLATED, compresslevel=9) as zf:
+        for rel, src_path in files:
+            zi = zipfile.ZipInfo(rel, date_time=(1980, 1, 1, 0, 0, 0))
+            zi.compress_type = zipfile.ZIP_DEFLATED
+            is_exec = (rel.startswith('hooks/') and rel.endswith('.py')) or rel == 'skills/insightpro/scripts/insightpro_cli.py'
+            mode = 0o755 if is_exec else 0o644
+            zi.external_attr = (0o100000 | mode) << 16
+            zf.writestr(zi, src_path.read_bytes())
+
+    return zip_path, hashlib.sha256(zip_path.read_bytes()).hexdigest()
+
+
+def sync_marketplaces(root_dir=ROOT, plugins_root=PLUGINS, meta=None, mp_cfg=None):
     meta = meta or load_core_metadata()
+    mp_cfg = mp_cfg or load_marketplace_config()
+
     claude_mp = root_dir / '.claude-plugin' / 'marketplace.json'
     write_json(
         claude_mp,
@@ -308,14 +350,169 @@ def sync_marketplaces(root_dir=ROOT, meta=None):
         },
     )
 
+    # AGY workspace discovery manifest (.agents/plugins.json)
+    agy_workspace_plugins = root_dir / '.agents' / 'plugins.json'
+    write_json(
+        agy_workspace_plugins,
+        {
+            'entries': [
+                {'path': 'plugins/agy'},
+            ],
+        },
+    )
+
+    # AGY remote marketplace catalog + deterministic archive
+    agy_plugin_dir = plugins_root / 'agy' / 'insightpro'
+    agy_zip_path = root_dir / '.antigravity-plugin' / 'dist' / 'insightpro.zip'
+    _, agy_zip_sha256 = build_agy_archive(agy_plugin_dir, agy_zip_path)
+    raw_base = _github_raw_base(meta['repository'], mp_cfg['gitRef'])
+    agy_mp = root_dir / '.antigravity-plugin' / 'marketplace.json'
+    write_json(
+        agy_mp,
+        {
+            'name': meta['name'],
+            'displayName': meta['displayName'],
+            'description': meta['shortDescription'],
+            'owner': {'name': meta['author']['name']},
+            'metadata': {
+                'version': CORE_VERSION,
+                'description': meta['shortDescription'],
+            },
+            'plugins': [
+                {
+                    'name': meta['name'],
+                    'displayName': meta['displayName'],
+                    'version': CORE_VERSION,
+                    'description': meta['shortDescription'],
+                    'author': dict(meta['author']),
+                    'homepage': meta['homepage'],
+                    'repository': meta['repository'],
+                    'source': {
+                        'type': 'archive',
+                        'url': f'{raw_base}/.antigravity-plugin/dist/insightpro.zip',
+                        'sha256': agy_zip_sha256,
+                    },
+                }
+            ],
+        },
+    )
+
+    # DSH Format 1 plugin market index (.dsh/plugin-market-index.json)
+    dsh_pkg_path = plugins_root / 'dsh' / 'dsh-plugin-insightpro' / 'package.json'
+    dsh_pkg = json.loads(dsh_pkg_path.read_text(encoding='utf-8'))
+    dsh_repo_dir = (
+        dsh_pkg.get('repository', {}).get('directory')
+        if isinstance(dsh_pkg.get('repository'), dict)
+        else None
+    ) or 'plugins/dsh/dsh-plugin-insightpro'
+    dsh_engine = dsh_pkg.get('engines', {}).get('dsh')
+    if not dsh_engine:
+        raise ValueError(f'{dsh_pkg_path}: missing engines.dsh range')
+
+    dsh_index = root_dir / '.dsh' / 'plugin-market-index.json'
+    write_json(
+        dsh_index,
+        {
+            'format': 1,
+            'title': {
+                'en': 'InsightPro DSH Plugin Market',
+                'zh-cn': 'InsightPro DSH 插件市场',
+            },
+            'description': {
+                'en': 'Official DeepSeek Harness (DSH) plugin index for InsightPro.',
+                'zh-cn': 'InsightPro 的官方 DeepSeek Harness (DSH) 插件索引。',
+            },
+            'metadata': {
+                'categories': {
+                    'research': {
+                        'title': {'en': 'Research & Literature', 'zh-cn': '科研与文献'},
+                    },
+                },
+                'labels': {
+                    'official': {
+                        'title': {'en': 'Official', 'zh-cn': '官方'},
+                    },
+                },
+                'sortKeys': {},
+            },
+            'plugins': [
+                {
+                    'name': dsh_pkg['name'],
+                    'title': {'en': meta['displayName'], 'zh-cn': meta['displayName']},
+                    'description': {
+                        'en': meta['shortDescription'],
+                        'zh-cn': '科研领域检索、洞察与开放问题分析、文献查新与三层确定性校验工作流',
+                    },
+                    'author': meta['author']['name'],
+                    'homepage': meta['homepage'],
+                    'repository': {
+                        'url': meta['repository'],
+                        'directory': dsh_repo_dir,
+                    },
+                    'metadata': {
+                        'category': 'research',
+                        'keywords': list(meta.get('keywords', [])),
+                        'labels': ['official'],
+                    },
+                    'versions': [
+                        {
+                            'version': dsh_pkg['version'],
+                            'publishTimestamp': mp_cfg['dshPublishTimestamp'],
+                            'source': {
+                                'type': 'git',
+                                'url': meta['repository'],
+                                'commit': mp_cfg['dshCommit'],
+                                'path': dsh_repo_dir,
+                            },
+                            'engines': {
+                                'dsh': dsh_engine,
+                            },
+                        },
+                    ],
+                },
+            ],
+        },
+    )
+
+
+def pin_dsh_commit(config_path=MARKETPLACE_CONFIG_PATH):
+    """Pin `dshCommit` and `dshPublishTimestamp` to the latest clean commit touching `plugins/dsh/dsh-plugin-insightpro`."""
+    status = subprocess.check_output(
+        ['git', '-C', str(ROOT), 'status', '--porcelain', '--', 'plugins/dsh/dsh-plugin-insightpro'],
+        text=True,
+    ).strip()
+    if status:
+        raise RuntimeError(
+            'plugins/dsh/dsh-plugin-insightpro has uncommitted changes; commit them before running --pin-dsh-commit:\n'
+            + status
+        )
+    out = subprocess.check_output(
+        ['git', '-C', str(ROOT), 'log', '-n', '1', '--format=%H:%ct', '--', 'plugins/dsh/dsh-plugin-insightpro'],
+        text=True,
+    ).strip()
+    if ':' not in out:
+        raise RuntimeError(f'Unexpected git log output while pinning DSH commit: {out!r}')
+    commit_sha, ts_str = out.split(':', 1)
+    commit_sha = commit_sha.strip()
+    publish_ts = int(ts_str.strip())
+    if not COMMIT_SHA_RE.match(commit_sha):
+        raise RuntimeError(f'Invalid commit SHA from git log: {commit_sha!r}')
+
+    cfg = load_marketplace_config(config_path)
+    cfg['dshCommit'] = commit_sha
+    cfg['dshPublishTimestamp'] = publish_ts
+    write_json(config_path, cfg)
+    sync_marketplaces(ROOT, PLUGINS, load_core_metadata(), cfg)
+    return commit_sha, publish_ts
+
 
 def build_all(plugins_root=PLUGINS, root_dir=ROOT):
-    head, dirty = git_provenance()
     meta = load_core_metadata()
+    mp_cfg = load_marketplace_config()
     for harness, target in TARGETS.items():
         rel = target.relative_to(PLUGINS)
-        sync_target(harness, plugins_root / rel, head, dirty, meta)
-    sync_marketplaces(root_dir, meta)
+        sync_target(harness, plugins_root / rel, meta)
+    sync_marketplaces(root_dir, plugins_root, meta, mp_cfg)
 
 
 def _snapshot_tree(base_dir):
@@ -326,19 +523,13 @@ def _snapshot_tree(base_dir):
         if '__pycache__' in p.parts or p.suffix in ('.pyc', '.pyo') or p.name == '.DS_Store':
             continue
         rel = p.relative_to(base_dir).as_posix()
-        if rel.endswith('build_manifest.json'):
-            data = json.loads(p.read_text(encoding='utf-8'))
-            data.pop('git_head', None)
-            data.pop('git_dirty', None)
-            files[rel] = json.dumps(data, sort_keys=True).encode('utf-8')
-        else:
-            files[rel] = p.read_bytes()
+        files[rel] = p.read_bytes()
     return files
 
 
 def check_all():
-    head, dirty = git_provenance()
     meta = load_core_metadata()
+    mp_cfg = load_marketplace_config()
     with tempfile.TemporaryDirectory() as tmp:
         tmp_path = Path(tmp)
         tmp_plugins = tmp_path / 'plugins'
@@ -357,9 +548,9 @@ def check_all():
                     out_p = tmp_dst / rel
                     out_p.parent.mkdir(parents=True, exist_ok=True)
                     shutil.copy2(p, out_p)
-            sync_target(harness, tmp_dst, head, dirty, meta)
+            sync_target(harness, tmp_dst, meta)
 
-        sync_marketplaces(tmp_path, meta)
+        sync_marketplaces(tmp_path, tmp_plugins, meta, mp_cfg)
 
         mismatches = []
         for harness, live_dir in TARGETS.items():
@@ -377,7 +568,7 @@ def check_all():
                 if actual[rel] != content:
                     mismatches.append(f'{harness}/{rel} differs from generated output')
 
-        for mp_rel in ('.claude-plugin/marketplace.json', '.agents/plugins/marketplace.json'):
+        for mp_rel in MARKETPLACE_PATHS:
             live_mp = ROOT / mp_rel
             gen_mp = tmp_path / mp_rel
             if not live_mp.is_file() or live_mp.read_bytes() != gen_mp.read_bytes():
@@ -394,12 +585,22 @@ def check_all():
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__)
-    ap.add_argument('--check', action='store_true', help='verify plugins and marketplaces match core/ without writing')
+    mode = ap.add_mutually_exclusive_group()
+    mode.add_argument('--check', action='store_true', help='verify plugins and marketplaces match core/ without writing')
+    mode.add_argument(
+        '--pin-dsh-commit',
+        action='store_true',
+        help='pin scripts/marketplace_config.json + .dsh/plugin-market-index.json to latest committed DSH bundle',
+    )
     args = ap.parse_args()
     if args.check:
         return check_all()
+    if args.pin_dsh_commit:
+        sha, ts = pin_dsh_commit()
+        print(f'Pinned DSH market index to {sha} (publishTimestamp={ts})')
+        return 0
     build_all()
-    print(f'Synced 4 harness packages (v{CORE_VERSION}) in {PLUGINS}')
+    print(f'Synced 4 harness packages (v{CORE_VERSION}) and all marketplaces in {PLUGINS}')
     return 0
 
 

@@ -19,13 +19,21 @@ Repository: `https://github.com/liuhanzuo/InsightPro-plugins` (branch `lchen` fo
 
 ### Antigravity (`agy`)
 
-Validate or load the local package directly:
+**Workspace discovery (`.agents/plugins.json`)**: Cloning or opening this repository in Antigravity automatically discovers `plugins/agy/insightpro` via `.agents/plugins.json`. You can also validate the local plugin, its release archive, or the GitHub subfolder directly:
 
 ```bash
 agy plugin validate ./plugins/agy/insightpro --strict --json
+agy plugin validate ./.antigravity-plugin/dist/insightpro.zip --strict --json
+agy plugin validate https://github.com/liuhanzuo/InsightPro-plugins/tree/lchen/plugins/agy/insightpro --strict --json
 ```
 
-Copy or link `plugins/agy/insightpro` into your workspace `.agents/plugins/insightpro` (or user plugin dir). Includes `SKILL.md`, `hooks.json` (`PostToolUse` artifact validation), and InsightPro-scoped `rules/AGENTS.md`.
+**AGY marketplace catalog (`.antigravity-plugin/marketplace.json`)**: Lists `insightpro` (`source.type = "archive"`, pinned by SHA-256 to `.antigravity-plugin/dist/insightpro.zip`), and validates via:
+
+```bash
+agy plugin validate .antigravity-plugin/marketplace.json --strict --json
+```
+
+For manual installation into any workspace, copy or link `plugins/agy/insightpro` into `.agents/plugins/insightpro` (or user config). Includes `SKILL.md`, `hooks.json` (`PostToolUse` artifact validation), and InsightPro-scoped `rules/AGENTS.md`.
 
 ### OpenAI Codex (`codex`)
 
@@ -59,7 +67,13 @@ claude --plugin-dir ./plugins/claude-code/insightpro
 
 ### DeepSeek Harness (`dsh`)
 
-Install the Cordis ESM bundle locally into an active DSH profile (`--profile <name>`, e.g. `tui` or `headless`):
+**DSH Plugin Market Index (`.dsh/plugin-market-index.json`)**: Ships a Format 1 plugin market index conforming to `@deepseek-ai/dsh-plugin-market-index` with pinned commit SHA, version metadata, and `engines.dsh`. Enable DSH's experimental **Custom plugin indexes** bundle and add this index URL in Discover:
+
+```text
+https://raw.githubusercontent.com/liuhanzuo/InsightPro-plugins/lchen/.dsh/plugin-market-index.json
+```
+
+**Local profile install**: Install the Cordis ESM bundle directly into an active DSH profile (`--profile <name>`, e.g. `tui` or `headless`):
 
 ```bash
 dsh plugin --profile tui add ./plugins/dsh/dsh-plugin-insightpro
@@ -111,7 +125,17 @@ plugins/
   codex/insightpro/                # Codex adapter (.codex-plugin/plugin.json) + synced Core skill
   claude-code/insightpro/          # Claude Code adapter (.claude-plugin/plugin.json, hooks/) + synced Core skill
   dsh/dsh-plugin-insightpro/       # DeepSeek Harness zero-dep Cordis ESM SkillProvider + synced Core skill
-scripts/build.py                   # Syncs core/ into plugins/ in-place & updates marketplaces (--check supported)
+scripts/
+  build.py                         # Syncs core/ into plugins/ in-place & updates all marketplaces (--check, --pin-dsh-commit)
+  marketplace_config.json          # Git ref & pinned DSH bundle commit/timestamp for marketplace indexes
+.agents/
+  plugins.json                     # AGY workspace plugin discovery pointing at plugins/agy
+  plugins/marketplace.json         # Codex marketplace catalog
+.antigravity-plugin/
+  marketplace.json                 # AGY marketplace catalog referencing SHA-256 pinned zip archive
+  dist/insightpro.zip              # Deterministic AGY release zip archive
+.claude-plugin/marketplace.json    # Claude Code marketplace catalog
+.dsh/plugin-market-index.json      # DSH Format 1 plugin market index
 docs/
   ARCHITECTURE.md                  # Internal architecture & state invariants
   COMPATIBILITY.md                 # Per-harness test matrix, versions, and honest boundaries

@@ -14,7 +14,8 @@
   "homepage": "https://lab.einsia.ai/insightpro",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/liuhanzuo/InsightPro-plugins.git"
+    "url": "git+https://github.com/liuhanzuo/InsightPro-plugins.git",
+    "directory": "plugins/dsh/dsh-plugin-insightpro"
   },
   "keywords": [
     "research",
@@ -28,6 +29,7 @@
     "dsh": ">=0.2.0-rc.1 <0.3.0"
   },
   "dsh": {
+    "manifestVersion": 1,
     "bundle": {
       "patch": "./cordis.patch.yml"
     }
