@@ -156,15 +156,28 @@ def log(run, message):
 
 # ---------------------------------------------------------------- prompts
 
-def template(name):
-    text = (REFS / f'{name}.md').read_text(encoding='utf-8')
+def snapshot_templates(root):
+    """Copy the prompt templates into the run folder once, so a run keeps the same prompts even if the plugin is
+    updated while it is running."""
+    dst = Path(root) / 'templates'
+    if not dst.is_dir():
+        dst.mkdir(parents=True)
+        for src in REFS.glob('*.md'):
+            shutil.copy2(src, dst / src.name)
+
+
+def template(name, root=None):
+    path = Path(root) / 'templates' / f'{name}.md' if root else None
+    if not path or not path.exists():
+        path = REFS / f'{name}.md'
+    text = path.read_text(encoding='utf-8')
     return text.split('\n', 1)[1] if text.startswith('<!--') else text
 
 
-def render(cfg, phase, work, author=None, own=None):
+def render(cfg, phase, work, author=None, own=None, root=None):
     n = cfg['authors']
     if phase == 'generate':
-        text = template('generation')
+        text = template('generation', root)
         note = ('you are the only author of this round' if n == 1 else
                 f'you are one of {n} authors who each work in an isolated session')
         values = {'current_date': cfg['date'], 'user_question': cfg['question'], 'domain_name': cfg['domain_name'],
@@ -177,9 +190,10 @@ def render(cfg, phase, work, author=None, own=None):
     if phase == 'select':
         top = cfg.get('top', 5)
         rest = '' if top == 1 else f'Order the other {number_word(top - 1)} by your recommendation. '
-        return template('select').format(domain=f'{cfg["domain_name"]} ({cfg["domain"]})', top=top, order_rest=rest,
-                                         **common)
-    return template('discuss' if phase == 'discuss' else 'respond').format(author=author, own=', '.join(own), **common)
+        return template('select', root).format(domain=f'{cfg["domain_name"]} ({cfg["domain"]})', top=top,
+                                               order_rest=rest, **common)
+    return template('discuss' if phase == 'discuss' else 'respond', root).format(author=author, own=', '.join(own),
+                                                                                 **common)
 
 
 def number_word(n):
@@ -570,6 +584,7 @@ class Run:
         self.authors = authors_of(self.cfg)
         self.engine = ENGINES[self.cfg['engine']](self.cfg, self.root) if self.cfg['engine'] in ENGINES else None
         self.state = read(self.root / 'state.json', {'status': 'new', 'stages': {}, 'authors': {}, 'selector': {}})
+        snapshot_templates(self.root)
 
     # paths
     def adir(self, author):
@@ -633,7 +648,7 @@ class Run:
         out = work / 'out' / 'IDEAS.json'
         cfg = self.cfg
         spec = {'phase': 'generate', 'author': author, 'output': str(out), 'cards': cfg['cards']}
-        receipt = self.turn(author, 'generate', render(cfg, 'generate', work), out,
+        receipt = self.turn(author, 'generate', render(cfg, 'generate', work, root=self.root), out,
                             lambda: validate_generation(work / 'out', cfg['cards']), work,
                             {'INSIGHTPRO_READING_OUT': str(work / 'out')}, None, False, spec)
         save(self.adir(author) / 'session.json', {'engine': cfg['engine'], 'session': receipt['session']})
@@ -666,7 +681,7 @@ class Run:
         else:
             check = lambda: validate_response(read(out), author, pool, self.authors)
         spec = {'phase': phase, 'author': author, 'output': str(out), 'pool': pool, 'authors': self.authors}
-        receipt = self.turn(author, phase, render(self.cfg, phase, work, author, own), out, check, work,
+        receipt = self.turn(author, phase, render(self.cfg, phase, work, author, own, root=self.root), out, check, work,
                             {'INSIGHTPRO_READING_OUT': str(work / 'out' / 'debate' / 'lookups')}, session, True, spec)
         if receipt['session'] != session:
             raise ValueError(f'{author} {phase}: did not continue the generation session')
@@ -706,7 +721,7 @@ class Run:
         ids = [c['id'] for c in final]
         top = self.cfg.get('top', 5)
         spec = {'phase': 'select', 'output': str(out), 'active_ids': ids, 'top': top}
-        receipt = self.turn('selector', 'select', render(self.cfg, 'select', work), out,
+        receipt = self.turn('selector', 'select', render(self.cfg, 'select', work, root=self.root), out,
                             lambda: validate_selection(read(out), ids, top), work,
                             {'INSIGHTPRO_READING_OUT': str(work / 'out' / 'lookups')}, None, False, spec)
         author_sessions = {read(self.adir(a) / 'session.json')['session'] for a in self.authors}
@@ -961,7 +976,7 @@ def cmd_team_prepare(a):
         prepare_workspace(work)
         task = run.adir(author) / 'TASK.md'
         task.write_text(TEAM_HEADER.format(author=author, work=work, authors_dir=root / 'authors') +
-                        render(cfg, 'generate', work), encoding='utf-8')
+                        render(cfg, 'generate', work, root=root), encoding='utf-8')
         out.append({'author': author, 'task_file': str(task), 'work_dir': str(work)})
     run.save_state(status='prepared', phase='generate')
     print(json.dumps({'run_dir': str(root), 'authors': out,
@@ -995,11 +1010,11 @@ def cmd_team_collect(a):
 def cmd_prompt(a):
     run = Run(a.run_dir)
     if a.phase == 'select':
-        print(render(run.cfg, 'select', run.root / 'selector' / 'work'))
+        print(render(run.cfg, 'select', run.root / 'selector' / 'work', root=run.root))
         return
     author = a.author or run.authors[0]
     own = [f'c-{(run.authors.index(author)) * run.cfg["cards"] + i:03d}' for i in range(1, run.cfg['cards'] + 1)]
-    print(render(run.cfg, a.phase, run.work(author), author, own))
+    print(render(run.cfg, a.phase, run.work(author), author, own, root=run.root))
 
 
 def main(argv=None):

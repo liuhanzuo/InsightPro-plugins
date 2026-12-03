@@ -114,6 +114,15 @@ class Pipeline(unittest.TestCase):
             for t in multi.TOOL_FILES:
                 self.assertTrue((run / w / 'tools' / t).is_file())
 
+    def test_run_keeps_its_template_snapshot(self):
+        self.assertEqual(self.start().returncode, 0)
+        snap = self.run_dir / 'templates' / 'select.md'
+        self.assertTrue(snap.is_file())
+        snap.chmod(0o644)
+        snap.write_text(snap.read_text().replace('select a Top{top}', 'SNAPSHOT-MARKER Top{top}'))
+        r = run_cli('prompt', '--run-dir', str(self.run_dir), '--phase', 'select')
+        self.assertIn('SNAPSHOT-MARKER Top5', r.stdout)
+
     def test_crash_then_resume(self):
         r = self.start(env={'INSIGHTPRO_FAKE_CRASH': 'respond:author-03'})
         self.assertNotEqual(r.returncode, 0)
