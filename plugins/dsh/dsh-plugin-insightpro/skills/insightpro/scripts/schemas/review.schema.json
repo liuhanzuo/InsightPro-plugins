@@ -1,0 +1,89 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "InsightPro Review / Revision / Selection Record",
+  "type": "object",
+  "required": ["kind", "actor"],
+  "properties": {
+    "review_id": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,95}$" },
+    "seq": { "type": "integer", "minimum": 1 },
+    "task_id": { "type": "string" },
+    "saved_at": { "type": "string" }
+  },
+  "oneOf": [
+    {
+      "properties": {
+        "kind": { "const": "critique" },
+        "actor": { "type": "string", "minLength": 1 },
+        "notes": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "required": ["idea_ids", "assessment", "suggestion"],
+            "properties": {
+              "target_actor": { "type": "string" },
+              "idea_ids": { "type": "array", "minItems": 1, "items": { "type": "string" } },
+              "assessment": { "type": "string", "minLength": 1 },
+              "suggestion": { "type": "string", "minLength": 1 }
+            }
+          }
+        }
+      },
+      "required": ["notes"]
+    },
+    {
+      "properties": {
+        "kind": { "const": "revision_response" },
+        "actor": { "type": "string", "minLength": 1 },
+        "responses": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["critic", "response"],
+            "properties": {
+              "critic": { "type": "string", "minLength": 1 },
+              "response": { "type": "string", "minLength": 1 }
+            }
+          }
+        },
+        "decisions": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "required": ["idea_id", "action", "reason", "idea"],
+            "properties": {
+              "idea_id": { "type": "string", "minLength": 1 },
+              "action": { "type": "string", "enum": ["retain", "revise", "withdraw"] },
+              "reason": { "type": "string", "minLength": 1 },
+              "target_version": { "type": ["integer", "null"], "minimum": 1 },
+              "resulting_version": { "type": ["integer", "null"], "minimum": 1 },
+              "idea": { "type": "object" }
+            }
+          }
+        }
+      },
+      "required": ["decisions"]
+    },
+    {
+      "properties": {
+        "kind": { "const": "selection" },
+        "actor": { "type": "string", "minLength": 1 },
+        "selected": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "required": ["rank", "idea_id", "reason"],
+            "properties": {
+              "rank": { "type": "integer", "minimum": 1 },
+              "idea_id": { "type": "string", "minLength": 1 },
+              "reason": { "type": "string", "minLength": 1 }
+            }
+          }
+        }
+      },
+      "required": ["selected"]
+    }
+  ]
+}

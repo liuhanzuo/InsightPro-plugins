@@ -1,0 +1,36 @@
+{
+  "name": "dsh-plugin-insightpro",
+  "version": "0.3.0",
+  "description": "DeepSeek Harness (DSH) bundle providing the InsightPro research skill, Core knowledge client, sharded evidence ledger, and three-layer validator.",
+  "type": "module",
+  "main": "index.js",
+  "files": [
+    "index.js",
+    "cordis.patch.yml",
+    "plugin-index.json",
+    "skills",
+    "README.md"
+  ],
+  "license": "MIT",
+  "homepage": "https://lab.einsia.ai/insightpro",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/liuhanzuo/InsightPro-plugins.git"
+  },
+  "keywords": [
+    "deepseek-harness",
+    "dsh",
+    "insightpro",
+    "research",
+    "literature",
+    "skill"
+  ],
+  "engines": {
+    "dsh": ">=0.2.0-rc.1 <0.3.0"
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    }
+  }
+}

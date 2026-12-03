@@ -1,0 +1,46 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "InsightPro Validation Report",
+  "type": "object",
+  "required": ["ok", "status", "verification_status", "task_id", "checked_at", "errors", "warnings", "scope_disclaimer"],
+  "properties": {
+    "report_id": { "type": "string" },
+    "ok": { "type": "boolean" },
+    "status": { "type": "string", "enum": ["pass", "warn", "fail"] },
+    "verification_status": { "type": "string", "enum": ["verified", "partial", "unverified"] },
+    "task_id": { "type": "string" },
+    "target": { "type": "string" },
+    "checked_at": { "type": "string" },
+    "core_version": { "type": "string" },
+    "schema_version": { "type": "string" },
+    "errors": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["layer", "code", "message"],
+        "properties": {
+          "layer": { "type": "string" },
+          "code": { "type": "string" },
+          "message": { "type": "string" },
+          "path": { "type": "string" }
+        }
+      }
+    },
+    "warnings": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["layer", "code", "message"],
+        "properties": {
+          "layer": { "type": "string" },
+          "code": { "type": "string" },
+          "message": { "type": "string" },
+          "path": { "type": "string" }
+        }
+      }
+    },
+    "evidence_summary": { "type": "object" },
+    "scope_disclaimer": { "type": "string", "minLength": 1 }
+  },
+  "additionalProperties": true
+}

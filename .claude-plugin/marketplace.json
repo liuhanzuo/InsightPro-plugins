@@ -4,13 +4,15 @@
     "name": "liuhanzuo"
   },
   "metadata": {
-    "description": "InsightPro research knowledge plugins"
+    "description": "Research domains, insights, problems, papers, and validated ideation",
+    "version": "0.3.0"
   },
   "plugins": [
     {
       "name": "insightpro",
-      "source": "./plugins/insightpro",
-      "description": "Find AI research domains by meaning, browse distilled insights and problems, look up papers, and run the InsightPro ideation protocol."
+      "source": "./plugins/claude-code/insightpro",
+      "version": "0.3.0",
+      "description": "Research domains, insights, problems, papers, and validated ideation"
     }
   ]
 }

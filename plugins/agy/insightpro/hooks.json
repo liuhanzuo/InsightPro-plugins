@@ -1,0 +1,16 @@
+{
+  "insightpro-artifact-validator": {
+    "PostToolUse": [
+      {
+        "matcher": "write_file|edit_file",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 hooks/validate_artifact.py",
+            "timeout": 15
+          }
+        ]
+      }
+    ]
+  }
+}

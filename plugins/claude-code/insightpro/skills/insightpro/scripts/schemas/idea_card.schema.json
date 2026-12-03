@@ -1,0 +1,90 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "InsightPro Idea Card",
+  "type": "object",
+  "required": [
+    "title",
+    "problem",
+    "mechanism",
+    "previous_work",
+    "novelty_check",
+    "experiment",
+    "failure_conditions",
+    "scientific_potential"
+  ],
+  "properties": {
+    "idea_id": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,95}$" },
+    "version": { "type": "integer", "minimum": 1 },
+    "content_sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+    "verification_status": { "type": "string", "enum": ["verified", "partial", "unverified"] },
+    "validation_binding": {
+      "type": "object",
+      "properties": {
+        "idea_id": { "type": "string" },
+        "version": { "type": "integer", "minimum": 1 },
+        "content_sha256": { "type": "string" },
+        "evidence_generation": { "type": "integer", "minimum": 1 },
+        "policy": { "type": "object" },
+        "verification_status": { "type": "string", "enum": ["verified", "partial", "unverified"] },
+        "checked_at": { "type": "string" }
+      }
+    },
+    "title": { "type": "string", "minLength": 1 },
+    "problem": { "type": "string", "minLength": 1 },
+    "mechanism": { "type": "string", "minLength": 1 },
+    "previous_work": {
+      "type": "array",
+      "minItems": 3,
+      "items": {
+        "type": "object",
+        "required": ["title", "url", "read_depth", "source_location", "overlap", "difference"],
+        "properties": {
+          "title": { "type": "string", "minLength": 1 },
+          "url": { "type": "string", "minLength": 1 },
+          "paper_id": { "type": ["integer", "string"] },
+          "evidence_id": { "type": "string" },
+          "read_depth": { "type": "string", "minLength": 1 },
+          "source_location": { "type": "string", "minLength": 1 },
+          "overlap": { "type": "string", "minLength": 1 },
+          "difference": { "type": "string", "minLength": 1 }
+        }
+      }
+    },
+    "novelty_check": {
+      "type": "object",
+      "required": [
+        "search_queries",
+        "closest_work",
+        "already_done_test",
+        "remaining_contribution",
+        "unresolved_risks"
+      ],
+      "properties": {
+        "search_queries": {},
+        "closest_work": {},
+        "already_done_test": { "type": "string", "minLength": 1 },
+        "remaining_contribution": { "type": "string", "minLength": 1 },
+        "unresolved_risks": {},
+        "final_search": {},
+        "closest_outside_library": {},
+        "library_web_crosscheck": {}
+      }
+    },
+    "experiment": {},
+    "failure_conditions": {},
+    "scientific_potential": {},
+    "provenance": {
+      "type": "object",
+      "properties": {
+        "task_id": { "type": "string" },
+        "actor": { "type": "string" },
+        "parent_version": { "type": ["integer", "null"] },
+        "saved_at": { "type": "string" },
+        "core_version": { "type": "string" },
+        "schema_version": { "type": "string" },
+        "evidence_ids": { "type": "array", "items": { "type": "string" } }
+      }
+    }
+  },
+  "additionalProperties": true
+}

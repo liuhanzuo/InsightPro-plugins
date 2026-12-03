@@ -1,0 +1,35 @@
+{
+  "name": "insightpro",
+  "version": "0.3.0",
+  "description": "Access the InsightPro AI research library (856 domains, 105k distilled insights and open problems, 256k papers) and run literature-grounded research ideation with evidence ledgers and three-layer validation.",
+  "author": {
+    "name": "liuhanzuo"
+  },
+  "license": "MIT",
+  "homepage": "https://lab.einsia.ai/insightpro",
+  "keywords": [
+    "research",
+    "literature",
+    "idea-generation",
+    "scientific-discovery",
+    "insights",
+    "papers"
+  ],
+  "skills": "./skills/",
+  "interface": {
+    "displayName": "InsightPro",
+    "shortDescription": "Research domains, insights, problems, and validated ideation",
+    "longDescription": "InsightPro condenses ten years of AI papers into 856 research domains, each with distilled insights (mechanisms and conditions under which they hold) and open problems, linked to 256k source papers. Locate domains, inspect evidence, and generate novelty-checked Idea Cards with harness-native workflows.",
+    "developerName": "liuhanzuo",
+    "category": "Productivity",
+    "capabilities": [
+      "Read"
+    ],
+    "websiteURL": "https://lab.einsia.ai/insightpro",
+    "defaultPrompt": [
+      "Which InsightPro research domains and open problems match my question about calibrating uncertainty in LLM agents?",
+      "Search InsightPro insights on adaptive computation termination and show when they work or fail",
+      "Use InsightPro to develop one novelty-checked Idea Card on KV-cache compression with minimal reasoning degradation"
+    ]
+  }
+}

@@ -1,0 +1,6 @@
+{
+  "name": "insightpro",
+  "description": "Access the InsightPro AI research library (query live counts via `stats`) to find research domains, search distilled insights and open problems, inspect source papers, and run single-agent or harness-native multi-agent research ideation with evidence ledgers and three-layer validation.",
+  "core_version": "0.3.0",
+  "schema_version": "1.0.0"
+}
