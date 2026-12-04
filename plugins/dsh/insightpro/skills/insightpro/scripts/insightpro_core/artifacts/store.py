@@ -878,7 +878,9 @@ class TaskStore:
             }[role]
             write_rules = 'run `validate` before reporting back, never fabricate IDs/citations, and never spawn nested CLI processes.'
         else:
-            shared_cmd = f'python3 {q_cli} <command> --no-log'
+            api_base = meta.get('api_base_url')
+            base_flag = f' --base {shlex.quote(api_base)}' if (api_base and api_base != PUBLIC_API) else ''
+            shared_cmd = f'python3 {q_cli} <command> --no-log{base_flag}'
             expected_block = return_note or (
                 'Return a structured JSON summary containing `actor`, `findings`, verified InsightPro `entry_ids` / `paper_ids`, '
                 '`sources` (URL + excerpt notes), and any draft Idea Card / Review JSON for the parent coordinator to persist via '

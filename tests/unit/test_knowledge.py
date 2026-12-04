@@ -4,7 +4,6 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import os
 from pathlib import Path
-import socket
 import subprocess
 import sys
 import tempfile
@@ -22,7 +21,7 @@ if str(CORE) not in sys.path:
 from insightpro_core.artifacts.store import TaskStore  # noqa: E402
 from insightpro_core.evidence.ledger import EvidenceLedger, extract_verified_evidence  # noqa: E402
 from insightpro_core.knowledge.client import APIError, InsightProClient, normalize_base  # noqa: E402
-from insightpro_core.knowledge.web import UnsafeUrlError, _validate_public_url, citing_papers, fetch_url, search_web  # noqa: E402
+from insightpro_core.knowledge.web import UnsafeUrlError, _validate_public_url, citing_papers, download_source, fetch_url, search_web  # noqa: E402
 
 
 class _MockServerState:
@@ -248,10 +247,6 @@ def _make_handler(state):
                 self._send_json(200, {'ok': False, 'error': 'simulated failure'})
             elif parts.path == '/api/v1/papers/999':
                 self._send_json(200, {'ok': True, 'data': {'paper_id': 101, 'title': 'Wrong ID'}})
-            elif parts.path == '/oa/redirect-private':
-                self.send_response(302)
-                self.send_header('Location', 'https://169.254.169.254/latest/meta-data/')
-                self.end_headers()
             else:
                 self._send_json(404, {'ok': False, 'error': 'not found'})
 
@@ -414,9 +409,9 @@ class KnowledgeMockTests(unittest.TestCase):
         try:
             os.environ['INSIGHTPRO_OPENALEX_BASE'] = f'{self.base}/oa'
             with self.assertRaises(UnsafeUrlError):
-                fetch_url('http://127.0.0.2:9/secret', out_dir=self.root)
+                download_source('http://example.org/secret')
             with self.assertRaises(UnsafeUrlError):
-                fetch_url(f'{self.base}/oa/redirect-private', task_dir=tdir)
+                fetch_url('ftp://example.org/secret', out_dir=self.root)
 
             # --no-log task must never create files under reading_cache or full_domain_context without --output-dir
             nolog_dir, _ = store.init_task(question='nolog fetch', api_base_url=self.base, logging_enabled=False)
@@ -561,18 +556,19 @@ class HttpsUpgradeTests(unittest.TestCase):
     """Indexes return http:// links (arXiv Atom ids, Crossref dx.doi.org); the HTTPS-only fetcher must accept them."""
 
     def test_https_upgrade_and_matching(self):
-        from insightpro_core.knowledge.web import _https_paper, https_upgrade
+        from insightpro_core.knowledge.web import _OVERRIDE_ENV_VARS, _https_paper, https_upgrade
         from insightpro_core.evidence.ledger import normalize_url_for_match
-        self.assertEqual(https_upgrade('http://arxiv.org/abs/2401.12345v2'), 'https://arxiv.org/abs/2401.12345v2')
-        self.assertEqual(https_upgrade('http://dx.doi.org/10.1/x?a=1#f'), 'https://dx.doi.org/10.1/x?a=1#f')
-        for unchanged in ('https://arxiv.org/abs/1', 'ftp://example.org/x', '', 'not a url'):
-            self.assertEqual(https_upgrade(unchanged), unchanged)
-        row = _https_paper({'title': 't', 'url': 'http://arxiv.org/abs/1', 'pdf_url': 'http://arxiv.org/pdf/1'})
-        self.assertEqual((row['url'], row['pdf_url']), ('https://arxiv.org/abs/1', 'https://arxiv.org/pdf/1'))
-        self.assertEqual(normalize_url_for_match('http://arxiv.org/abs/1/'), normalize_url_for_match('https://ARXIV.org/abs/1'))
+        with patch.dict(os.environ, {k: '' for k in _OVERRIDE_ENV_VARS}, clear=False):
+            self.assertEqual(https_upgrade('http://arxiv.org/abs/2401.12345v2'), 'https://arxiv.org/abs/2401.12345v2')
+            self.assertEqual(https_upgrade('http://dx.doi.org/10.1/x?a=1#f'), 'https://dx.doi.org/10.1/x?a=1#f')
+            for unchanged in ('https://arxiv.org/abs/1', 'ftp://example.org/x', '', 'not a url'):
+                self.assertEqual(https_upgrade(unchanged), unchanged)
+            row = _https_paper({'title': 't', 'url': 'http://arxiv.org/abs/1', 'pdf_url': 'http://arxiv.org/pdf/1'})
+            self.assertEqual((row['url'], row['pdf_url']), ('https://arxiv.org/abs/1', 'https://arxiv.org/pdf/1'))
+            self.assertEqual(normalize_url_for_match('http://arxiv.org/abs/1/'), normalize_url_for_match('https://ARXIV.org/abs/1'))
 
     def test_override_origins_keep_http(self):
-        from insightpro_core.knowledge.web import _OVERRIDE_ENV_VARS, _PinnedHTTPSConnection, _allowed_override_origins, https_upgrade
+        from insightpro_core.knowledge.web import _OVERRIDE_ENV_VARS, _allowed_override_origins, https_upgrade
 
         with patch.dict(os.environ, {k: '' for k in _OVERRIDE_ENV_VARS}, clear=False):
             self.assertEqual(_allowed_override_origins(), set())
@@ -584,227 +580,64 @@ class HttpsUpgradeTests(unittest.TestCase):
         ):
             self.assertEqual(https_upgrade('http://127.0.0.1:8123/arxiv/abs/1'), 'http://127.0.0.1:8123/arxiv/abs/1')
             self.assertEqual(https_upgrade('http://127.0.0.1:9999/arxiv/abs/1'), 'https://127.0.0.1:9999/arxiv/abs/1')
+            _validate_public_url('http://127.0.0.1:8123/arxiv/abs/1')
             with self.assertRaises(UnsafeUrlError):
-                _validate_public_url('http://127.0.0.1:9999/arxiv/abs/1', resolve_dns=False)
-
-        with patch.dict(
-            os.environ,
-            {**{k: '' for k in _OVERRIDE_ENV_VARS}, 'INSIGHTPRO_ARXIV_BASE': 'https://127.0.0.1:8123/arxiv/query'},
-            clear=False,
-        ):
-            conn = _PinnedHTTPSConnection('127.0.0.1', 9999, timeout=5)
-            with patch('insightpro_core.knowledge.web.socket.socket') as sock_cls:
-                with self.assertRaises(UnsafeUrlError):
-                    conn.connect()
-                sock_cls.assert_not_called()
+                _validate_public_url('http://127.0.0.1:9999/arxiv/abs/1')
 
 
 class PublicUrlValidationTests(unittest.TestCase):
-    """Public FQDN checks enforce proxy/opt-in gating on 198.18.0.0/15, canonical IDNA FQDNs, and DNS socket pinning."""
+    """Matches InsightPro/tools/web_search.py: require HTTPS (or configured override) without blocking system/VPN DNS."""
 
-    @staticmethod
-    def _mock_addrinfo(*ip_strs):
-        rows = []
-        for ip_str in ip_strs:
-            family = socket.AF_INET6 if ':' in ip_str else socket.AF_INET
-            sockaddr = (ip_str, 443, 0, 0) if family == socket.AF_INET6 else (ip_str, 443)
-            rows.append((family, socket.SOCK_STREAM, 6, '', sockaddr))
-        return rows
+    def test_https_public_urls_allowed_without_local_dns(self):
+        from insightpro_core.knowledge.web import _OVERRIDE_ENV_VARS
 
-    def test_public_fqdn_global_and_idna_allowed_without_proxy(self):
-        with patch.dict(os.environ, {'INSIGHTPRO_ALLOW_TUN_FAKE_IP': ''}, clear=False):
-            with patch('insightpro_core.knowledge.web.getproxies', return_value={}):
-                for resolved_ip in ('128.84.21.199', '::ffff:128.84.21.199'):
-                    with self.subTest(resolved_ip=resolved_ip):
-                        with patch('insightpro_core.knowledge.web.socket.getaddrinfo', return_value=self._mock_addrinfo(resolved_ip)):
-                            _validate_public_url('https://arxiv.org/abs/2604.00018v1', resolve_dns=True)
-                with patch('insightpro_core.knowledge.web.socket.getaddrinfo', return_value=self._mock_addrinfo('93.184.216.34')):
-                    _validate_public_url('https://bücher.example/paper', resolve_dns=True)
+        with patch.dict(os.environ, {k: '' for k in _OVERRIDE_ENV_VARS}, clear=False):
+            with patch('socket.getaddrinfo', side_effect=AssertionError('local DNS lookup must not run')):
+                for url in (
+                    'https://arxiv.org/abs/2604.00018v1',
+                    'https://api.openalex.org/works?search=llm',
+                    'https://example.org/paper',
+                    'https://例子.example/paper',
+                ):
+                    with self.subTest(url=url):
+                        _validate_public_url(url)
 
-    def test_tun_fake_ip_blocked_by_default_and_allowed_with_proxy_or_opt_in(self):
-        for fake_ip in ('198.18.1.9', '::ffff:198.18.1.9'):
-            with patch.dict(os.environ, {'INSIGHTPRO_ALLOW_TUN_FAKE_IP': ''}, clear=False):
-                with patch('insightpro_core.knowledge.web.getproxies', return_value={}):
-                    with patch('insightpro_core.knowledge.web.socket.getaddrinfo', return_value=self._mock_addrinfo(fake_ip)):
-                        with self.assertRaises(UnsafeUrlError) as ctx:
-                            _validate_public_url('https://arxiv.org/abs/2604.00018v1', resolve_dns=True)
-                        self.assertIn('INSIGHTPRO_ALLOW_TUN_FAKE_IP=1', str(ctx.exception))
+    def test_non_https_credentials_and_malformed_urls_rejected(self):
+        from insightpro_core.knowledge.web import _OVERRIDE_ENV_VARS
 
-            with patch.dict(os.environ, {'INSIGHTPRO_ALLOW_TUN_FAKE_IP': '1'}, clear=False):
-                with patch('insightpro_core.knowledge.web.getproxies', return_value={}):
-                    with patch('insightpro_core.knowledge.web.socket.getaddrinfo', return_value=self._mock_addrinfo(fake_ip)):
-                        _validate_public_url('https://arxiv.org/abs/2604.00018v1', resolve_dns=True)
-
-            with patch.dict(os.environ, {'INSIGHTPRO_ALLOW_TUN_FAKE_IP': ''}, clear=False):
-                with patch('insightpro_core.knowledge.web.getproxies', return_value={'https': 'http://127.0.0.1:7897'}):
-                    with patch('insightpro_core.knowledge.web.socket.getaddrinfo', return_value=self._mock_addrinfo(fake_ip)):
-                        _validate_public_url('https://arxiv.org/abs/2604.00018v1', resolve_dns=True)
-
-    def test_direct_ip_literals_and_non_public_hosts_blocked(self):
-        literal_urls = (
-            'https://198.18.1.9/abs/1',
-            'https://127.0.0.1/x',
-            'https://169.254.169.254/latest',
-            'https://224.0.0.1/x',
-            'https://[ff02::1]/x',
-            'https://[fec0::1]/x',
-            'https://[::ffff:198.18.1.9]/x',
-            'https://[::ffff:127.0.0.1]/x',
-        )
-        with patch.dict(os.environ, {'INSIGHTPRO_ALLOW_TUN_FAKE_IP': '1'}, clear=False):
-            for url in literal_urls:
+        with patch.dict(os.environ, {k: '' for k in _OVERRIDE_ENV_VARS}, clear=False):
+            for url in (
+                'http://arxiv.org/abs/2604.00018v1',
+                'ftp://arxiv.org/abs/2604.00018v1',
+                'https://user:pass@arxiv.org/abs/2604.00018v1',
+                'file:///etc/passwd',
+                '',
+                'not a url',
+            ):
                 with self.subTest(url=url):
-                    with self.assertRaises(UnsafeUrlError) as ctx:
-                        _validate_public_url(url, resolve_dns=False)
-                    self.assertIn('Non-global IP address is not allowed', str(ctx.exception))
-
-        bad_hosts = (
-            'https://metadata/x',
-            'https://home.arpa/x',
-            'https://nas.home.arpa/x',
-            'https://localhost./x',
-            'https://arxiv.org./abs/1',
-            'https://.arxiv.org/abs/1',
-            'https://a..b.example/x',
-            'https://printer.local/x',
-            'https://service.internal/x',
-            'https://router.lan/x',
-            'https://bad_label.example.com/x',
-            'https://0306.022.1.9/x',
-            'https://0xc6.0x12.0x01.0x09/x',
-        )
-        for url in bad_hosts:
-            with self.subTest(url=url):
-                with self.assertRaises(UnsafeUrlError):
-                    _validate_public_url(url, resolve_dns=False)
-
-    def test_public_fqdn_resolving_to_private_reserved_or_mixed_ips_blocked(self):
-        blocked_sets = (
-            ('127.0.0.1',),
-            ('10.0.0.1',),
-            ('172.16.0.1',),
-            ('192.168.1.1',),
-            ('169.254.169.254',),
-            ('100.64.0.1',),
-            ('0.0.0.0',),
-            ('224.0.0.1',),
-            ('ff02::1',),
-            ('fec0::1',),
-            ('::1',),
-            ('fc00::1',),
-            ('fe80::1',),
-            ('::ffff:127.0.0.1',),
-            ('128.84.21.199', '10.0.0.1'),
-        )
-        for ip_tuple in blocked_sets:
-            with self.subTest(ips=ip_tuple):
-                with patch('insightpro_core.knowledge.web.socket.getaddrinfo', return_value=self._mock_addrinfo(*ip_tuple)):
                     with self.assertRaises(UnsafeUrlError):
-                        _validate_public_url('https://arxiv.org/abs/2604.00018v1', resolve_dns=True)
+                        _validate_public_url(url)
 
-    def test_pinned_https_connection_pins_validated_ip_and_blocks_rebind(self):
+    def test_idna_hostname_encoded_before_urlopen(self):
         from unittest.mock import MagicMock
-        from insightpro_core.knowledge.web import _PinnedHTTPSConnection
 
-        fake_sock = MagicMock()
-        wrapped_sock = MagicMock()
-        ctx = MagicMock()
-        ctx.wrap_socket.return_value = wrapped_sock
-
-        conn = _PinnedHTTPSConnection('arxiv.org', 443, context=ctx, timeout=5)
-        with patch('insightpro_core.knowledge.web.socket.getaddrinfo', return_value=self._mock_addrinfo('128.84.21.199')) as ga:
-            with patch('insightpro_core.knowledge.web.socket.socket', return_value=fake_sock):
-                conn.connect()
-        ga.assert_called_once()
-        fake_sock.connect.assert_called_once_with(('128.84.21.199', 443))
-        ctx.wrap_socket.assert_called_once_with(fake_sock, server_hostname='arxiv.org')
-        self.assertIs(conn.sock, wrapped_sock)
-
-        # If DNS rebinds to loopback after preflight, connect() itself must reject before opening any socket
-        conn2 = _PinnedHTTPSConnection('arxiv.org', 443, context=ctx, timeout=5)
-        with patch('insightpro_core.knowledge.web.socket.getaddrinfo', return_value=self._mock_addrinfo('127.0.0.1')):
-            with patch('insightpro_core.knowledge.web.socket.socket') as sock_cls:
-                with self.assertRaises(UnsafeUrlError):
-                    conn2.connect()
-                sock_cls.assert_not_called()
-
-    def test_tun_fake_ip_blocked_for_all_proxy_only_and_no_proxy_bypass(self):
-        with patch.dict(
-            os.environ,
-            {
-                'INSIGHTPRO_ALLOW_TUN_FAKE_IP': '',
-                'HTTPS_PROXY': '',
-                'https_proxy': '',
-                'HTTP_PROXY': '',
-                'http_proxy': '',
-                'ALL_PROXY': 'socks5://127.0.0.1:7897',
-                'all_proxy': 'socks5://127.0.0.1:7897',
-            },
-            clear=False,
-        ):
-            with patch('insightpro_core.knowledge.web.socket.getaddrinfo', return_value=self._mock_addrinfo('198.18.1.9')):
-                with self.assertRaises(UnsafeUrlError):
-                    _validate_public_url('https://arxiv.org/abs/2604.00018v1', resolve_dns=True)
-
-        with patch.dict(
-            os.environ,
-            {
-                'INSIGHTPRO_ALLOW_TUN_FAKE_IP': '',
-                'HTTPS_PROXY': 'http://127.0.0.1:7897',
-                'https_proxy': 'http://127.0.0.1:7897',
-                'NO_PROXY': 'arxiv.org',
-                'no_proxy': 'arxiv.org',
-            },
-            clear=False,
-        ):
-            with patch('insightpro_core.knowledge.web.socket.getaddrinfo', return_value=self._mock_addrinfo('198.18.1.9')):
-                with self.assertRaises(UnsafeUrlError):
-                    _validate_public_url('https://arxiv.org/abs/2604.00018v1', resolve_dns=True)
-                _validate_public_url('https://nature.com/articles/s41586', resolve_dns=True)
-
-    def test_invalid_punycode_rejected_and_canonicalize_url_host_applied_before_transport(self):
-        from unittest.mock import MagicMock
-        from urllib.request import Request
-        from insightpro_core.knowledge.web import _PublicWebRedirectHandler, _canonicalize_url_host, download_source
-
-        for bad in ('https://xn--!.example/x', 'https://xn--99999999999999.example/x'):
-            with self.subTest(bad=bad):
-                with self.assertRaises(UnsafeUrlError):
-                    _validate_public_url(bad, resolve_dns=False)
-
-        self.assertEqual(
-            _canonicalize_url_host('https://BÜCHER.example:8443/Path?q=1'),
-            'https://xn--bcher-kva.example:8443/Path?q=1',
-        )
-
-        # Redirect handler must pass canonicalized ASCII punycode host downstream
-        handler = _PublicWebRedirectHandler()
-        orig_req = Request('https://example.org/start')
-        with patch('insightpro_core.knowledge.web.socket.getaddrinfo', return_value=self._mock_addrinfo('93.184.216.34')):
-            redir_req = handler.redirect_request(orig_req, None, 302, 'Found', {}, 'https://BÜCHER.example/Path')
-        self.assertIsNotNone(redir_req)
-        self.assertEqual(redir_req.full_url, 'https://xn--bcher-kva.example/Path')
-
-        # download_source must also canonicalize request URL before opener.open
         fake_resp = MagicMock()
         fake_resp.read.return_value = b'ok'
         fake_resp.status = 200
-        fake_resp.geturl.return_value = 'https://xn--bcher-kva.example/paper'
+        fake_resp.geturl.return_value = 'https://xn--fsqu00a.example/paper'
         fake_resp.headers = {'Content-Type': 'text/plain'}
         fake_resp.__enter__ = lambda s: s
         fake_resp.__exit__ = lambda s, *a: None
         seen_urls = []
 
-        class _FakeOpener:
-            def open(self, req, timeout=60):
-                seen_urls.append(req.full_url)
-                return fake_resp
+        def fake_urlopen(req, timeout=60):
+            seen_urls.append(req.full_url)
+            return fake_resp
 
-        with patch('insightpro_core.knowledge.web.socket.getaddrinfo', return_value=self._mock_addrinfo('93.184.216.34')):
-            with patch('insightpro_core.knowledge.web.build_opener', return_value=_FakeOpener()):
-                raw, meta = download_source('https://BÜCHER.example/paper')
+        with patch('insightpro_core.knowledge.web.urlopen', side_effect=fake_urlopen):
+            raw, _ = download_source('https://例子.example/paper')
         self.assertEqual(raw, b'ok')
-        self.assertEqual(seen_urls, ['https://xn--bcher-kva.example/paper'])
+        self.assertEqual(seen_urls, ['https://xn--fsqu00a.example/paper'])
 
 
 @unittest.skipUnless(os.environ.get('INSIGHTPRO_LIVE') == '1', 'set INSIGHTPRO_LIVE=1 for live API E2E check')
