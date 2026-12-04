@@ -15,7 +15,7 @@ It connects your active coding/research session to the public read-only [Insight
 
 ## Install & Quickstart
 
-Repository: `https://github.com/liuhanzuo/InsightPro-plugins` (branch `lchen` for v0.3.0 development).
+Repository: `https://github.com/liuhanzuo/InsightPro-plugins` (default branch `main`, `v0.3.0`).
 
 ### Antigravity (`agy`)
 
@@ -25,7 +25,7 @@ Repository: `https://github.com/liuhanzuo/InsightPro-plugins` (branch `lchen` fo
 agy plugin install ./plugins/agy/insightpro
 agy plugin validate ./plugins/agy/insightpro --strict --json
 agy plugin validate ./.antigravity-plugin/dist/insightpro.zip --strict --json
-agy plugin validate https://github.com/liuhanzuo/InsightPro-plugins/tree/lchen/plugins/agy/insightpro --strict --json
+agy plugin validate https://github.com/liuhanzuo/InsightPro-plugins/tree/main/plugins/agy/insightpro --strict --json
 ```
 
 **AGY marketplace catalog (`.antigravity-plugin/marketplace.json`)**: Lists `insightpro` (`source.type = "archive"`, pinned by SHA-256 to `.antigravity-plugin/dist/insightpro.zip`), and validates via:
@@ -38,12 +38,12 @@ For manual installation into any workspace, copy or link `plugins/agy/insightpro
 
 ### OpenAI Codex (`codex`)
 
-From a repo checkout (or add the GitHub marketplace on branch `lchen`):
+From a repo checkout (or directly from GitHub):
 
 ```bash
 codex plugin marketplace add .
 # Or directly from GitHub:
-# codex plugin marketplace add liuhanzuo/InsightPro-plugins --ref lchen
+# codex plugin marketplace add liuhanzuo/InsightPro-plugins
 codex plugin add insightpro@insightpro
 ```
 
@@ -55,12 +55,10 @@ codex exec --sandbox workspace-write -c sandbox_workspace_write.network_access=t
 
 ### Claude Code (`claude-code`)
 
-From the current `lchen` development branch checkout (once merged to the default branch, `claude plugin marketplace add liuhanzuo/InsightPro-plugins` works directly):
+Directly from GitHub (or from a local repo checkout with `claude plugin marketplace add .`):
 
 ```bash
-git clone -b lchen https://github.com/liuhanzuo/InsightPro-plugins.git
-cd InsightPro-plugins
-claude plugin marketplace add .
+claude plugin marketplace add liuhanzuo/InsightPro-plugins
 claude plugin install insightpro@insightpro
 ```
 
@@ -75,7 +73,7 @@ claude --plugin-dir ./plugins/claude-code/insightpro
 **DSH Plugin Market Index (`.dsh/plugin-market-index.json`)**: Ships a Format 1 plugin market index conforming to `@deepseek-ai/dsh-plugin-market-index` with pinned commit SHA, version metadata, and `engines.dsh`. Enable DSH's experimental **Custom plugin indexes** bundle and add this index URL in Discover:
 
 ```text
-https://raw.githubusercontent.com/liuhanzuo/InsightPro-plugins/lchen/.dsh/plugin-market-index.json
+https://raw.githubusercontent.com/liuhanzuo/InsightPro-plugins/main/.dsh/plugin-market-index.json
 ```
 
 **Local profile install**: Install the Cordis ESM bundle directly into an active DSH profile (`--profile <name>`, e.g. `tui` or `headless`):
@@ -168,4 +166,4 @@ python3 -m unittest discover -s tests -v
 INSIGHTPRO_LIVE=1 INSIGHTPRO_VERIFY_REMOTE_MARKETPLACE=1 python3 -m unittest discover -s tests -v
 ```
 
-See [ARCHITECTURE.md](https://github.com/liuhanzuo/InsightPro-plugins/blob/lchen/docs/ARCHITECTURE.md), [COMPATIBILITY.md](https://github.com/liuhanzuo/InsightPro-plugins/blob/lchen/docs/COMPATIBILITY.md), and [E2E_TEST_REPORT.md](https://github.com/liuhanzuo/InsightPro-plugins/blob/lchen/docs/E2E_TEST_REPORT.md) for full details. License: [MIT](LICENSE).
+See [ARCHITECTURE.md](https://github.com/liuhanzuo/InsightPro-plugins/blob/main/docs/ARCHITECTURE.md), [COMPATIBILITY.md](https://github.com/liuhanzuo/InsightPro-plugins/blob/main/docs/COMPATIBILITY.md), and [E2E_TEST_REPORT.md](https://github.com/liuhanzuo/InsightPro-plugins/blob/main/docs/E2E_TEST_REPORT.md) for full details. License: [MIT](LICENSE).

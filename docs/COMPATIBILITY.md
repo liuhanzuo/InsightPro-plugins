@@ -40,16 +40,19 @@ and **zero** nested CLI orchestrators (`claude -p`, `codex exec`, etc.).
   agy plugin validate ./.antigravity-plugin/dist/insightpro.zip --strict --json
   agy plugin validate ./.antigravity-plugin/marketplace.json --strict --json
   ```
-- **Codex** (in repo checkout or remote `lchen` branch):
+- **Codex** (in repo checkout or directly from GitHub):
   ```bash
   codex plugin marketplace add .
   # Or directly from GitHub:
-  # codex plugin marketplace add liuhanzuo/InsightPro-plugins --ref lchen
+  # codex plugin marketplace add liuhanzuo/InsightPro-plugins
   codex plugin add insightpro@insightpro
   ```
-- **Claude Code** (from an `lchen` branch checkout; once merged to default branch, `liuhanzuo/InsightPro-plugins` works directly):
+- **Claude Code** (from GitHub or a local repo checkout):
   ```bash
-  claude plugin marketplace add .
+  # Directly from GitHub:
+  claude plugin marketplace add liuhanzuo/InsightPro-plugins
+  # Or from a local repo checkout:
+  # claude plugin marketplace add .
   claude plugin install insightpro@insightpro
   claude plugin validate ./plugins/claude-code/insightpro
   claude plugin validate .
@@ -60,7 +63,7 @@ and **zero** nested CLI orchestrators (`claude -p`, `codex exec`, etc.).
   dsh plugin --profile tui add ./plugins/dsh/insightpro
   dsh --profile tui --dump-config
   # Or add remote Format 1 index URL in Discover (with experimental plugin-market bundle enabled):
-  # https://raw.githubusercontent.com/liuhanzuo/InsightPro-plugins/lchen/.dsh/plugin-market-index.json
+  # https://raw.githubusercontent.com/liuhanzuo/InsightPro-plugins/main/.dsh/plugin-market-index.json
   ```
 
 ---
@@ -81,5 +84,5 @@ Verified on macOS (`darwin-arm64`) against built `plugins/` artifacts:
    - **Claude Code (`2.1.335`)**: Exercised headless through single-agent and multi-agent (`Agent` + `isolation: worktree`) flows via a non-packaged local test bridge backed by Codex `gpt-6.2-sol` (`xhigh`) in isolated `HOME` environments.
 
 **Explicit Limitations**:
-- Live Anthropic Claude model inference has **not** yet been exercised locally; Claude Code end-to-end runs reflect simulated model decisions through a non-packaged local test harness bridge (`lchen-local`), not official Anthropic servers.
+- Live Anthropic Claude model inference has **not** yet been exercised locally; Claude Code end-to-end runs reflect simulated model decisions through a non-packaged local test harness bridge, not official Anthropic servers.
 - Deterministic `validate` verifies structural schema and evidence bindings only and never certifies scientific novelty or correctness.

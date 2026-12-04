@@ -1,6 +1,6 @@
 # InsightPro Cross-Harness E2E Test Report (`v0.3.0`)
 
-This report documents automated verification, marketplace/package validation, and live end-to-end (E2E) research runs on branch `lchen` (`v0.3.0`, post-fix baseline `b1cf432` / `c33dfc2` / `b179034`) across all supported agent harnesses, including native orchestrator and ultra-reasoning workflows.
+This report documents automated verification, marketplace/package validation, and live end-to-end (E2E) research runs on `main` (`v0.3.0`, post-fix baseline `b1cf432` / `c33dfc2` / `b179034`) across all supported agent harnesses, including native orchestrator and ultra-reasoning workflows.
 
 > **Disclaimer**: Deterministic `insightpro_cli.py validate` certifies structural schema compliance, SHA-256 immutable evidence capture, and version-bound review invariants. It does **not** certify scientific novelty or experimental correctness.
 
@@ -27,11 +27,11 @@ This report documents automated verification, marketplace/package validation, an
 | Check Suite | Scope | Result | Notes |
 |---|---|---|---|
 | `python3 scripts/build.py --check` | Byte-for-byte sync of `core/` → 4 `plugins/` bundles & 4 marketplaces | **Passed** | Zero drift across `agy`, `codex`, `claude-code`, `dsh` |
-| `python3 -m unittest discover -s tests -v` | Core invariants, L1/L2/L3 validator, hooks, packaging, 4-CLI marketplace contracts | **Passed (`48/48`)** | `0` failures (`2` optional live/remote env skips on offline run; `56/56` on local `lchen-local` bridge suite) |
+| `python3 -m unittest discover -s tests -v` | Core invariants, L1/L2/L3 validator, hooks, packaging, 4-CLI marketplace contracts | **Passed (`48/48`)** | `0` failures (`2` optional live/remote env skips on offline run; `56/56` on the local non-packaged bridge test suite) |
 | `agy plugin validate` (`./plugins/agy/insightpro`, `.antigravity-plugin/dist/insightpro.zip`, `.antigravity-plugin/marketplace.json`) | AGY plugin manifest, ZIP archive SHA-256, remote marketplace check (`--strict --json`) | **Passed** | `0` errors, `0` warnings |
 | `codex plugin marketplace add` / `plugin add` / `plugin list --json` / `plugin remove` | Isolated `CODEX_HOME` catalog discovery & lifecycle | **Passed** | Zero errors |
 | `claude plugin validate ./plugins/claude-code/insightpro` & `.` | Claude Code plugin manifest, hooks, marketplace catalog | **Passed** | Zero errors |
-| `dsh plugin --profile <name> add` / `--dump-config` + Node ESM Cordis & Market Index checks | Cordis `SkillProvider` (`apply`/`list`/`get`) + `@deepseek-ai/dsh-plugin-market-index` (`parseMarketIndex` / `marketInstallTarget`) | **Passed** | Format 1 market index pinned to `lchen` commit SHA |
+| `dsh plugin --profile <name> add` / `--dump-config` + Node ESM Cordis & Market Index checks | Cordis `SkillProvider` (`apply`/`list`/`get`) + `@deepseek-ai/dsh-plugin-market-index` (`parseMarketIndex` / `marketInstallTarget`) | **Passed** | Format 1 market index pinned to `main` commit SHA |
 
 ---
 
@@ -99,11 +99,9 @@ Live E2E testing and a follow-up single-round independent audit exposed two pre-
 ## 6. Claude Code Coverage & Release Boundaries
 
 - **Claude Code (`2.1.335`)**:
-  - Official CLI validation (`claude plugin validate ./plugins/claude-code/insightpro`, `claude plugin validate .`), `PostToolUse` hook tests, and marketplace catalog verification all passed on `lchen`.
-  - Headless single-agent and native multi-agent (`Agent` + `isolation: worktree`) workflows were exercised through a non-packaged local test bridge kept strictly on the local-only `lchen-local` branch (never included in `lchen`).
+  - Official CLI validation (`claude plugin validate ./plugins/claude-code/insightpro`, `claude plugin validate .`), `PostToolUse` hook tests, and marketplace catalog verification all passed on `main`.
+  - Headless single-agent and native multi-agent (`Agent` + `isolation: worktree`) workflows were exercised through a non-packaged local test bridge kept strictly in a local-only test branch (never included in `main`).
   - **Honest Caveat**: Live Anthropic Claude inference against official Anthropic servers has **not** yet been run locally.
-- **Branch Reference Note (`lchen` → `main`)**:
-  - All catalogs and doc links on this development branch currently target `gitRef: "lchen"` (`scripts/marketplace_config.json`). When merging to `main`, update `gitRef` (and doc branch links) to `"main"` and run `python3 scripts/build.py && python3 scripts/build.py --pin-dsh-commit`.
 
 ---
 

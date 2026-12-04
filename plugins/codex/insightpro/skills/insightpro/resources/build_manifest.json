@@ -3,7 +3,7 @@
   "schema_version": "1.0.0",
   "adapter": "codex",
   "adapter_version": "0.3.0",
-  "source_tree_sha256": "b5fdd2bfa30940bd0dfdd876ed185d7f489271637c5962358acfce7c3903af0b",
+  "source_tree_sha256": "d058b8822ef1527328a29b6569e697bd15bfada08d62d135274e76503db906fd",
   "files": {
     ".codex-plugin/plugin.json": "4ad957f4a22651eec7e70178b98f959a16a55283fce50ee6833a14167c10266d",
     "LICENSE": "065d8cdd099d0d069cceafcfbee435d9b9e67cf9e7e072e4dd7b66b1aa17386f",
