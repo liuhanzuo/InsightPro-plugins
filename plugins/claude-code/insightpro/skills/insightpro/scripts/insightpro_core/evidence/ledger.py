@@ -1,7 +1,8 @@
 """Sharded, content-addressed, concurrency-safe Evidence Ledger."""
 import json
 from pathlib import Path
-from urllib.parse import urlsplit
+import re
+from urllib.parse import unquote, urlsplit
 import uuid
 
 from .. import PUBLIC_API
@@ -28,21 +29,217 @@ class EvidenceIntegrityError(ValueError):
     """Raised when ledger records or response snapshots fail integrity verification."""
 
 
+ARXIV_HOSTS = frozenset({'arxiv.org', 'www.arxiv.org', 'export.arxiv.org'})
+DOI_HOSTS = frozenset({'doi.org', 'www.doi.org', 'dx.doi.org'})
+_ARXIV_MODERN_RE = re.compile(r'^(?P<base>\d{4}\.\d{4,5})(?:v(?P<ver>\d+))?$', re.I)
+_ARXIV_LEGACY_RE = re.compile(r'^(?P<archive>[a-z-]+)(?:\.[a-z]{2})?/(?P<num>\d{7})(?:v(?P<ver>\d+))?$', re.I)
+DOI_RE = re.compile(r'^10\.\d{4,9}/\S+$')
+
+
+def _safe_http_urlsplit(raw):
+    """Parse an HTTP(S) URL with valid netloc, hostname, and optional numeric port, or return None."""
+    if not raw or not isinstance(raw, str):
+        return None
+    text = raw.strip()
+    if not text:
+        return None
+    try:
+        parts = urlsplit(text)
+    except ValueError:
+        return None
+    if parts.scheme.lower() not in ('http', 'https') or not parts.netloc or not parts.hostname:
+        return None
+    try:
+        port = parts.port
+    except ValueError:
+        return None
+    if port is not None and not (1 <= port <= 65535):
+        return None
+    return parts
+
+
 def normalize_url_for_match(url):
     """Canonicalize an HTTP(S) URL cleanly for paper/source matching.
 
     http and https count as the same source: indexes return http links that the fetcher reads over https.
     """
-    if not url or not isinstance(url, str):
+    parts = _safe_http_urlsplit(url)
+    if parts is None:
         return ''
-    parts = urlsplit(url.strip())
-    scheme = parts.scheme.lower()
-    if scheme == 'http':
-        scheme = 'https'
-    host = (parts.netloc or '').lower()
+    scheme = 'https' if parts.scheme.lower() == 'http' else parts.scheme.lower()
+    host = parts.netloc.lower()
     path = (parts.path or '').rstrip('/')
     query = f'?{parts.query}' if parts.query else ''
     return f'{scheme}://{host}{path}{query}'
+
+
+def canonical_doi(raw):
+    """Normalize a bare DOI, `doi:` ref, or `doi.org`/`dx.doi.org` URL to lowercase `10.<reg>/<suffix>`."""
+    if not raw or not isinstance(raw, str):
+        return None
+    text = raw.strip()
+    if not text:
+        return None
+    if text.lower().startswith(('http://', 'https://')):
+        parts = _safe_http_urlsplit(text)
+        if parts is None or (parts.hostname or '').lower() not in DOI_HOSTS:
+            return None
+        candidate = unquote(parts.path or '').lstrip('/')
+    elif text.lower().startswith('doi:'):
+        candidate = text[4:].strip()
+    else:
+        candidate = text
+    candidate = candidate.rstrip('/')
+    if DOI_RE.fullmatch(candidate):
+        return candidate.lower()
+    return None
+
+
+def parse_arxiv_id(raw, *, url_only=False):
+    """Parse an arXiv ID, arXiv URL, or `10.48550/arXiv.*` DOI into `(canonical_base, version_or_none)`."""
+    if not raw or not isinstance(raw, str):
+        return None, None
+    text = raw.strip()
+    if not text:
+        return None, None
+    if text.lower().startswith(('http://', 'https://')):
+        parts = _safe_http_urlsplit(text)
+        if parts is None:
+            return None, None
+        host = (parts.hostname or '').lower()
+        if host in ARXIV_HOSTS:
+            decoded_path = unquote(parts.path or '')
+            m = re.match(r'^/(?:abs|pdf|html)/([^?#]+)$', decoded_path, flags=re.I)
+            if not m:
+                return None, None
+            candidate = m.group(1).rstrip('/')
+            if candidate.lower().endswith('.pdf'):
+                candidate = candidate[:-4]
+        elif host in DOI_HOSTS:
+            doi = canonical_doi(text)
+            if doi and doi.startswith('10.48550/arxiv.'):
+                candidate = doi[len('10.48550/arxiv.') :]
+            else:
+                return None, None
+        else:
+            return None, None
+    else:
+        if url_only:
+            return None, None
+        doi = canonical_doi(text)
+        if doi and doi.startswith('10.48550/arxiv.'):
+            candidate = doi[len('10.48550/arxiv.') :]
+        else:
+            candidate = re.sub(r'^arxiv:', '', text, flags=re.I).strip()
+            if candidate.lower().endswith('.pdf'):
+                candidate = candidate[:-4]
+    m_mod = _ARXIV_MODERN_RE.fullmatch(candidate)
+    if m_mod:
+        ver = int(m_mod.group('ver')) if m_mod.group('ver') else None
+        return m_mod.group('base').lower(), ver
+    m_leg = _ARXIV_LEGACY_RE.fullmatch(candidate)
+    if m_leg:
+        ver = int(m_leg.group('ver')) if m_leg.group('ver') else None
+        return f'{m_leg.group("archive").lower()}/{m_leg.group("num")}', ver
+    return None, None
+
+
+def canonical_arxiv_id(raw, *, url_only=False):
+    """Normalize an arXiv ID, arXiv URL, or `10.48550/arXiv.*` DOI to its versionless lowercase base ID."""
+    return parse_arxiv_id(raw, url_only=url_only)[0]
+
+
+def arxiv_versions_compatible(captured_ver, cited_ver):
+    """Return True when either version is unspecified or both specify the exact same arXiv version."""
+    return captured_ver is None or cited_ver is None or captured_ver == cited_ver
+
+
+def is_search_snapshot_payload(src_type, payload):
+    """Return True when a captured ledger record is an aggregate search/citation list payload."""
+    return src_type in ('arxiv', 'web') and isinstance(payload, dict) and isinstance(payload.get('papers'), list)
+
+
+def extract_paper_row_identities(item):
+    """Return `(urls_set, arxiv_pairs_list, dois_set)` extracted from a single `papers[]` row."""
+    urls_set, arxiv_pairs, dois_set = set(), [], set()
+    if not isinstance(item, dict):
+        return urls_set, arxiv_pairs, dois_set
+    seen_arx = set()
+    for field in ('url', 'landing_page_url', 'pdf_url', 'doi'):
+        val = item.get(field)
+        if not isinstance(val, str) or not val.strip():
+            continue
+        u_norm = normalize_url_for_match(val)
+        if u_norm:
+            urls_set.add(u_norm)
+        base, ver = parse_arxiv_id(val)
+        if base:
+            pair = (base, ver)
+            if pair not in seen_arx:
+                seen_arx.add(pair)
+                arxiv_pairs.append(pair)
+        doi = canonical_doi(val)
+        if doi:
+            dois_set.add(doi)
+    return urls_set, arxiv_pairs, dois_set
+
+
+def extract_search_snapshot_papers(payload):
+    """Index `payload['papers']` entries by normalized URL, `(arxiv_version, item)` list, and canonical DOI."""
+    urls_map, arxiv_map, doi_map = {}, {}, {}
+    if not isinstance(payload, dict) or not isinstance(payload.get('papers'), list):
+        return urls_map, arxiv_map, doi_map
+    for item in payload['papers']:
+        if not isinstance(item, dict):
+            continue
+        urls_set, arxiv_pairs, dois_set = extract_paper_row_identities(item)
+        for u_norm in urls_set:
+            urls_map.setdefault(u_norm, item)
+        for base, ver in arxiv_pairs:
+            arxiv_map.setdefault(base, []).append((ver, item))
+        for doi in dois_set:
+            doi_map.setdefault(doi, item)
+    return urls_map, arxiv_map, doi_map
+
+
+def resolve_alias_root(alias_parent, key):
+    """Resolve canonical root key in a disjoint-set equivalence map."""
+    if not key or not alias_parent:
+        return key
+    cur = key
+    seen = set()
+    while cur in alias_parent and alias_parent[cur] != cur and cur not in seen:
+        seen.add(cur)
+        cur = alias_parent[cur]
+    return cur
+
+
+def _union_keys(alias_parent, strong_keys, url_keys=()):
+    """Merge canonical strong keys of one work and safely attach unambiguous URL aliases."""
+    strong = [k for k in dict.fromkeys(strong_keys) if k]
+    urls = [k for k in dict.fromkeys(url_keys) if k]
+    if not strong and len(urls) < 2:
+        return
+    all_keys = strong or urls
+    roots = [resolve_alias_root(alias_parent, k) for k in all_keys]
+    canonical = next((r for r in roots if r.startswith('paper:')), None)
+    if canonical is None:
+        canonical = next((r for r in roots if r.startswith('arxiv:')), None)
+    if canonical is None:
+        canonical = next((r for r in roots if r.startswith('doi:')), roots[0])
+    for k in all_keys:
+        r = resolve_alias_root(alias_parent, k)
+        alias_parent[r] = canonical
+        alias_parent[k] = canonical
+    if strong:
+        # Attach URL aliases only when they are not already bound to a different strong-ID root.
+        for uk in urls:
+            if uk not in alias_parent:
+                alias_parent[uk] = canonical
+            else:
+                uk_root = resolve_alias_root(alias_parent, uk)
+                if uk_root == uk:
+                    alias_parent[uk] = canonical
 
 
 class EvidenceLedger:
@@ -542,7 +739,8 @@ def _visit_api_payload(node, entries_by_id, papers_by_id, papers_by_arxiv):
         if pid is not None and isinstance(pid, int) and ('title' in node or 'source_card_available' in node or 'arxiv' in node):
             papers_by_id[str(pid)] = node
             if node.get('arxiv'):
-                papers_by_arxiv[str(node['arxiv']).lower()] = node
+                canon_arx = canonical_arxiv_id(str(node['arxiv']))
+                papers_by_arxiv[canon_arx or str(node['arxiv']).strip().lower()] = node
         for child in node.values():
             _visit_api_payload(child, entries_by_id, papers_by_id, papers_by_arxiv)
     elif isinstance(node, list):
@@ -562,6 +760,12 @@ def extract_verified_evidence(task_dir, expected_base_url=None):
     papers_by_id = {}
     papers_by_arxiv = {}
     fetched_urls = {}
+    fetched_arxiv = {}
+    fetched_dois = {}
+    search_result_urls = {}
+    search_result_arxiv = {}
+    search_result_dois = {}
+    alias_parent = {}
     web_evidence_records = {}
     records_by_id = {}
     verified_records_by_id = {}
@@ -613,15 +817,43 @@ def extract_verified_evidence(task_dir, expected_base_url=None):
                     verified_records_by_id[ev_id] = rec
                     verified_payloads_by_id[ev_id] = payload
                     web_evidence_records[ev_id] = rec
-                    for u in (
-                        rec.get('url'),
-                        (rec.get('metadata') or {}).get('final_url'),
-                        payload.get('url'),
-                        payload.get('final_url'),
-                    ):
-                        norm = normalize_url_for_match(u)
-                        if norm:
-                            fetched_urls[norm] = rec
+                    if is_search_snapshot_payload(src_type, payload):
+                        for item in payload['papers']:
+                            if not isinstance(item, dict):
+                                continue
+                            u_set, arx_pairs, d_set = extract_paper_row_identities(item)
+                            for u_norm in u_set:
+                                search_result_urls.setdefault(u_norm, []).append((rec, item))
+                            for base, ver in arx_pairs:
+                                search_result_arxiv.setdefault(base, []).append((rec, ver, item))
+                            for doi in d_set:
+                                search_result_dois.setdefault(doi, []).append((rec, item))
+                            strong = [f'arxiv:{b}' for b, _ in arx_pairs] + [
+                                f'doi:{d}' for d in sorted(d_set) if not d.startswith('10.48550/arxiv.')
+                            ]
+                            _union_keys(alias_parent, strong, [f'url:{u}' for u in sorted(u_set)])
+                    else:
+                        direct_strong, direct_urls = [], []
+                        for u in (
+                            rec.get('url'),
+                            (rec.get('metadata') or {}).get('final_url'),
+                            payload.get('url') if isinstance(payload, dict) else None,
+                            payload.get('final_url') if isinstance(payload, dict) else None,
+                        ):
+                            norm = normalize_url_for_match(u)
+                            if norm:
+                                fetched_urls[norm] = rec
+                                direct_urls.append(f'url:{norm}')
+                                doi = canonical_doi(u)
+                                if doi:
+                                    fetched_dois[doi] = rec
+                                    if not doi.startswith('10.48550/arxiv.'):
+                                        direct_strong.append(f'doi:{doi}')
+                            arx_base, arx_ver = parse_arxiv_id(u, url_only=True)
+                            if arx_base:
+                                fetched_arxiv.setdefault(arx_base, []).append((rec, arx_ver))
+                                direct_strong.append(f'arxiv:{arx_base}')
+                        _union_keys(alias_parent, direct_strong, direct_urls)
                 except (ValueError, UnicodeError) as exc:
                     integrity_errors.append(f'SNAPSHOT_PARSE_ERROR ({rec.get("snapshot_path")}): {exc}')
             elif vlevel == 'unverifiable':
@@ -670,6 +902,14 @@ def extract_verified_evidence(task_dir, expected_base_url=None):
         except (OSError, ValueError) as exc:
             integrity_errors.append(f'FULL_CONTEXT_READ_ERROR: {exc}')
 
+    for pid_str, node in papers_by_id.items():
+        strong = [f'paper:{pid_str}']
+        if isinstance(node, dict) and node.get('arxiv'):
+            base = canonical_arxiv_id(str(node['arxiv']))
+            if base:
+                strong.append(f'arxiv:{base}')
+        _union_keys(alias_parent, strong)
+
     stats = {
         'total_records': len(records),
         'successful_api_calls': successful_api_calls,
@@ -690,6 +930,12 @@ def extract_verified_evidence(task_dir, expected_base_url=None):
         'papers_by_id': papers_by_id,
         'papers_by_arxiv': papers_by_arxiv,
         'fetched_urls': fetched_urls,
+        'fetched_arxiv': fetched_arxiv,
+        'fetched_dois': fetched_dois,
+        'search_result_urls': search_result_urls,
+        'search_result_arxiv': search_result_arxiv,
+        'search_result_dois': search_result_dois,
+        'alias_parent': alias_parent,
         'web_evidence_records': web_evidence_records,
         'api_failures': api_failures,
         'web_failures': web_failures,

@@ -2,12 +2,22 @@
 import json
 from pathlib import Path
 import re
-from urllib.parse import urlsplit
 
 from .. import CORE_VERSION, PUBLIC_API, SCHEMA_VERSION
 from ..artifacts.store import IDEA_CONTENT_KEYS, TaskStore, canonical_idea_content
-from ..evidence.ledger import extract_verified_evidence, normalize_url_for_match
-from ..knowledge.client import ARXIV_ID_RE
+from ..evidence.ledger import (
+    _safe_http_urlsplit,
+    arxiv_versions_compatible,
+    canonical_arxiv_id,
+    canonical_doi,
+    extract_paper_row_identities,
+    extract_search_snapshot_papers,
+    extract_verified_evidence,
+    is_search_snapshot_payload,
+    normalize_url_for_match,
+    parse_arxiv_id,
+    resolve_alias_root,
+)
 from ..schema import validate_schema
 from ..utils import content_digest, utc_now
 
@@ -27,7 +37,29 @@ SCOPE_DISCLAIMER = (
     'passing validate does not establish scientific novelty or correctness.'
 )
 SCHOLARLY_CAPTURE_TYPES = ('insightpro_api', 'paper', 'web', 'arxiv')
-ARXIV_HOSTS = {'arxiv.org', 'www.arxiv.org', 'export.arxiv.org'}
+_FULL_TEXT_TOKENS = frozenset({'full', 'fulltext', 'fullpaper', 'complete', 'entire'})
+_EXCERPT_TOKENS = frozenset(
+    {
+        'section',
+        'sections',
+        'body',
+        'method',
+        'methods',
+        'appendix',
+        'pdf',
+        'html',
+        'results',
+        'theorem',
+        'proof',
+        'experiments',
+        'experiment',
+        'introduction',
+        'conclusion',
+    }
+)
+_CARD_TOKENS = frozenset({'card', 'cards', 'structured', 'insightpro'})
+_ABSTRACT_TOKENS = frozenset({'abstract', 'abstracts', 'summary', 'description'})
+_METADATA_TOKENS = frozenset({'metadata', 'bibliographic', 'citation', 'index', 'title', 'listing', 'stub'})
 
 
 def _is_empty(val):
@@ -48,39 +80,198 @@ def _issue(layer, code, message, path=''):
 
 
 def _extract_arxiv_from_url(url):
-    try:
-        parts = urlsplit(str(url or '').strip())
-    except ValueError:
-        return None
-    if (parts.hostname or '').lower() not in ARXIV_HOSTS:
-        return None
-    m = re.match(r'^/(?:abs|pdf|html)/([^?#]+)$', parts.path or '', flags=re.I)
-    if not m:
-        return None
-    candidate = m.group(1).rstrip('/')
-    if candidate.lower().endswith('.pdf'):
-        candidate = candidate[:-4]
-    return candidate.lower() if ARXIV_ID_RE.match(candidate) else None
+    return canonical_arxiv_id(url, url_only=True)
+
+
+def _extract_doi_from_url(url):
+    return canonical_doi(url) if normalize_url_for_match(url) else None
+
+
+def _classify_claimed_depth(read_depth):
+    """Classify a `read_depth` descriptor into canonical capability tiers."""
+    tokens = set(re.findall(r'[a-z0-9]+', str(read_depth or '').strip().lower()))
+    if not tokens:
+        return 'unknown'
+    if tokens & _FULL_TEXT_TOKENS:
+        return 'full_text'
+    if (tokens & _EXCERPT_TOKENS) or ((tokens & {'excerpt', 'excerpts'}) and 'abstract' not in tokens):
+        return 'excerpt'
+    if tokens & _CARD_TOKENS:
+        return 'structured_card'
+    if tokens & _ABSTRACT_TOKENS:
+        return 'abstract'
+    if tokens & _METADATA_TOKENS:
+        return 'metadata'
+    return 'unknown'
+
+
+def _search_row_supports_depth(paper_item, read_depth):
+    """Return `(ok, err)` verifying a search result row supports the claimed `read_depth`."""
+    claimed = _classify_claimed_depth(read_depth)
+    if claimed == 'metadata':
+        return True, None
+    if claimed == 'abstract':
+        if isinstance(paper_item, dict) and str(paper_item.get('abstract') or paper_item.get('description') or '').strip():
+            return True, None
+        return (
+            False,
+            f'Matched search row lacks an abstract/description and cannot back read_depth={read_depth!r}; '
+            'fetch the paper via web-fetch or set read_depth to "metadata".',
+        )
+    return (
+        False,
+        f'Search snapshot only contains index metadata/abstracts and cannot back read_depth={read_depth!r}; '
+        'fetch the source via web-fetch or set read_depth to "abstract"/"metadata".',
+    )
+
+
+def _api_paper_supports_depth(paper_node, read_depth):
+    """Return `(ok, err)` verifying an InsightPro API paper node supports the claimed `read_depth`."""
+    claimed = _classify_claimed_depth(read_depth)
+    if claimed == 'full_text':
+        return (
+            False,
+            f'InsightPro API snapshot does not contain full paper text and cannot back read_depth={read_depth!r}; '
+            'use "structured_card" or fetch the paper via web-fetch.',
+        )
+    if isinstance(paper_node, dict) and paper_node.get('source_card_available') is False:
+        if claimed in ('structured_card', 'excerpt'):
+            return (
+                False,
+                f'InsightPro API paper has source_card_available=false (metadata-only) and cannot back read_depth={read_depth!r}.',
+            )
+        if claimed == 'abstract' and not str(paper_node.get('abstract') or '').strip():
+            return (
+                False,
+                f'Metadata-only InsightPro API paper lacks an abstract and cannot back read_depth={read_depth!r}.',
+            )
+    return True, None
+
+
+def _direct_fetch_supports_depth(rec, payload, read_depth):
+    """Return `(ok, err)` verifying a direct page/paper capture supports the claimed `read_depth`."""
+    claimed = _classify_claimed_depth(read_depth)
+    if claimed != 'full_text':
+        return True, None
+    if isinstance(payload, dict) and payload.get('truncated') is True:
+        return (
+            False,
+            f'Captured excerpt {rec.get("evidence_id")} is truncated and cannot back read_depth={read_depth!r}; '
+            'read remaining ranges or set read_depth to "excerpt".',
+        )
+    urls = [
+        str(u).strip()
+        for u in (
+            rec.get('url') if isinstance(rec, dict) else None,
+            ((rec.get('metadata') or {}).get('final_url')) if isinstance(rec, dict) else None,
+            payload.get('url') if isinstance(payload, dict) else None,
+            payload.get('final_url') if isinstance(payload, dict) else None,
+        )
+        if u and str(u).strip()
+    ]
+    parsed_paths = [_safe_http_urlsplit(u) for u in urls]
+    valid_paths = [p for p in parsed_paths if p is not None]
+    if valid_paths and all(
+        (p.hostname or '').lower() in {'arxiv.org', 'www.arxiv.org', 'export.arxiv.org'}
+        and re.match(r'^/abs/', p.path or '', flags=re.I)
+        for p in valid_paths
+    ):
+        return (
+            False,
+            f'arXiv abstract page {rec.get("evidence_id")} is abstract-only and cannot back read_depth={read_depth!r}; '
+            'fetch /html/ or PDF or set read_depth to "abstract".',
+        )
+    return True, None
 
 
 def _extract_api_paper_from_url(url, api_base_url):
     if not url or not api_base_url:
         return None
-    parts = urlsplit(str(url).strip())
-    base_parts = urlsplit(str(api_base_url).strip())
+    parts = _safe_http_urlsplit(str(url))
+    base_parts = _safe_http_urlsplit(str(api_base_url))
+    if parts is None or base_parts is None:
+        return None
     if (parts.scheme.lower(), parts.netloc.lower()) != (base_parts.scheme.lower(), base_parts.netloc.lower()):
         return None
     m = re.fullmatch(r'/api/v1/papers/([0-9]{1,20})', parts.path or '')
     return m.group(1) if m else None
 
 
-def _evidence_matches_work(rec, payload, *, pid_str, url_norm, arxiv_id):
+def _row_contradicts_api_arxiv(item, meta_arxiv, pid_str, raw_meta_arxiv):
+    if not meta_arxiv or not isinstance(item, dict):
+        return None
+    _, row_arx_pairs, _ = extract_paper_row_identities(item)
+    row_bases = [base for base, _ in row_arx_pairs if base]
+    if row_bases and meta_arxiv not in row_bases:
+        return f'paper_id={pid_str} arxiv={raw_meta_arxiv} contradicts matched search row arXiv {row_bases[0]}'
+    return None
+
+
+def _direct_urls_contradict_api_arxiv(rec_urls, meta_arxiv, pid_str, raw_meta_arxiv):
+    if not meta_arxiv:
+        return None
+    found = [canonical_arxiv_id(ru, url_only=True) for ru in rec_urls]
+    found = [b for b in found if b]
+    if found and meta_arxiv not in found:
+        return f'paper_id={pid_str} arxiv={raw_meta_arxiv} contradicts source URL arXiv {found[0]}'
+    return None
+
+
+def _evidence_matches_work(
+    rec,
+    payload,
+    *,
+    pid_str,
+    url_norm,
+    arxiv_id,
+    arxiv_ver=None,
+    doi=None,
+    read_depth=None,
+    paper_meta=None,
+    ev=None,
+):
     """Check whether a verified ledger record actually pertains to the claimed prior work."""
     src_type = rec.get('source_type')
     if src_type not in SCHOLARLY_CAPTURE_TYPES:
         return False, f'evidence_id "{rec.get("evidence_id")}" has source_type={src_type!r}, not external paper/API evidence'
 
-    # Direct URL equality check (works for web, arxiv, paper, insightpro_api)
+    meta_arxiv = (
+        canonical_arxiv_id(str(paper_meta['arxiv']))
+        if (isinstance(paper_meta, dict) and paper_meta.get('arxiv'))
+        else None
+    )
+    raw_meta_arxiv = paper_meta.get('arxiv') if isinstance(paper_meta, dict) else None
+
+    if is_search_snapshot_payload(src_type, payload):
+        if pid_str and (not ev or pid_str not in ev['papers_by_id']):
+            return (
+                False,
+                f'paper_id={pid_str} is not backed by captured InsightPro API evidence and cannot be certified by search snapshot {rec.get("evidence_id")}',
+            )
+        p_urls, p_arxiv, p_dois = extract_search_snapshot_papers(payload)
+        matched_item = None
+        if url_norm and url_norm in p_urls:
+            matched_item = p_urls[url_norm]
+        elif arxiv_id and arxiv_id in p_arxiv:
+            for cap_ver, item in p_arxiv[arxiv_id]:
+                if arxiv_versions_compatible(cap_ver, arxiv_ver):
+                    matched_item = item
+                    break
+            if matched_item is None:
+                return (
+                    False,
+                    f'Captured arXiv version in {rec.get("evidence_id")} does not match cited version v{arxiv_ver}',
+                )
+        elif doi and doi in p_dois:
+            matched_item = p_dois[doi]
+
+        if matched_item is not None:
+            contradict = _row_contradicts_api_arxiv(matched_item, meta_arxiv, pid_str, raw_meta_arxiv)
+            if contradict:
+                return False, contradict
+            return _search_row_supports_depth(matched_item, read_depth)
+        return False, f'Captured snapshot {rec.get("evidence_id")} does not match paper_id/URL/arXiv/DOI of work item'
+
     rec_urls = {
         normalize_url_for_match(u)
         for u in (
@@ -91,56 +282,146 @@ def _evidence_matches_work(rec, payload, *, pid_str, url_norm, arxiv_id):
         )
         if u
     }
-    if url_norm and url_norm in rec_urls:
-        return True, None
 
-    # ArXiv match between record URLs and work URL
-    if arxiv_id:
-        for ru in rec_urls:
-            if _extract_arxiv_from_url(ru) == arxiv_id:
-                return True, None
-
-    if src_type == 'insightpro_api' and isinstance(payload, dict) and pid_str:
-        # Check whether the captured API JSON payload includes this paper_id
+    if src_type == 'insightpro_api':
+        if not isinstance(payload, dict):
+            return False, f'Captured API snapshot {rec.get("evidence_id")} is not a JSON object'
         from ..evidence.ledger import _visit_api_payload
 
         p_map, a_map = {}, {}
         _visit_api_payload(payload, {}, p_map, a_map)
-        if pid_str in p_map:
-            return True, None
-        return False, f'API snapshot {rec.get("evidence_id")} does not contain paper_id {pid_str}'
+        if pid_str:
+            if pid_str not in p_map:
+                return False, f'API snapshot {rec.get("evidence_id")} does not contain paper_id {pid_str}'
+            p_node = p_map[pid_str]
+            node_arx = canonical_arxiv_id(str(p_node['arxiv'])) if p_node.get('arxiv') else None
+            if arxiv_id and node_arx and node_arx != arxiv_id:
+                return False, f'paper_id={pid_str} arxiv={p_node.get("arxiv")} contradicts URL arxiv={arxiv_id}'
+            return _api_paper_supports_depth(p_node, read_depth)
+        if url_norm and url_norm in rec_urls:
+            return _api_paper_supports_depth(None, read_depth)
+        if arxiv_id and arxiv_id in a_map:
+            return _api_paper_supports_depth(a_map[arxiv_id], read_depth)
+        return False, f'Captured snapshot {rec.get("evidence_id")} does not match paper_id/URL/arXiv/DOI of work item'
 
-    if not pid_str and not url_norm and not arxiv_id:
+    if pid_str and (not ev or pid_str not in ev['papers_by_id']):
+        return (
+            False,
+            f'paper_id={pid_str} is not backed by captured InsightPro API evidence and cannot be certified by public fetch {rec.get("evidence_id")}',
+        )
+
+    url_matched = bool(url_norm and url_norm in rec_urls)
+    if not url_matched and arxiv_id:
+        saw_base = False
+        for ru in rec_urls:
+            cap_base, cap_ver = parse_arxiv_id(ru, url_only=True)
+            if cap_base == arxiv_id:
+                saw_base = True
+                if arxiv_versions_compatible(cap_ver, arxiv_ver):
+                    url_matched = True
+                    break
+        if saw_base and not url_matched:
+            return False, f'Captured arXiv version in {rec.get("evidence_id")} does not match cited version v{arxiv_ver}'
+    if not url_matched and doi:
+        for ru in rec_urls:
+            if canonical_doi(ru) == doi:
+                url_matched = True
+                break
+
+    if url_matched:
+        contradict = _direct_urls_contradict_api_arxiv(rec_urls, meta_arxiv, pid_str, raw_meta_arxiv)
+        if contradict:
+            return False, contradict
+        return _direct_fetch_supports_depth(rec, payload, read_depth)
+
+    if not pid_str and not url_norm and not arxiv_id and not doi:
         return False, 'Cannot verify work identity without url or paper_id'
-    return False, f'Captured snapshot {rec.get("evidence_id")} does not match paper_id/URL/arXiv of work item'
+    return False, f'Captured snapshot {rec.get("evidence_id")} does not match paper_id/URL/arXiv/DOI of work item'
 
 
-def _match_previous_work(work, ev, api_base_url=PUBLIC_API):
-    """Resolve work canonical key, verify identity consistency, and classify capture level."""
+def _work_identity_bundle(work, ev, api_base_url=PUBLIC_API):
+    """Compute canonical identity fields and alias-resolved key set for one `previous_work` item."""
     url = str(work.get('url') or '').strip()
     norm = normalize_url_for_match(url)
     pid_raw = work.get('paper_id')
     pid_str = str(pid_raw) if pid_raw is not None and not isinstance(pid_raw, bool) and str(pid_raw).strip() else None
     url_pid = _extract_api_paper_from_url(url, api_base_url)
-    url_arxiv = _extract_arxiv_from_url(url)
+    url_arxiv, url_arxiv_ver = parse_arxiv_id(url, url_only=True)
+    url_doi = _extract_doi_from_url(url)
+    target_pid = pid_str or url_pid
+    paper_meta = ev['papers_by_id'].get(pid_str) if (ev and pid_str) else None
+
+    raw_keys = []
+    if target_pid:
+        raw_keys.append(f'paper:{target_pid}')
+    if url_arxiv:
+        raw_keys.append(f'arxiv:{url_arxiv}')
+    if url_doi and not url_doi.startswith('10.48550/arxiv.'):
+        raw_keys.append(f'doi:{url_doi}')
+    if norm:
+        raw_keys.append(f'url:{norm}')
+    alias_parent = ev.get('alias_parent', {}) if ev else {}
+    resolved_keys = [resolve_alias_root(alias_parent, k) for k in raw_keys]
+    canonical_key = resolved_keys[0] if resolved_keys else None
+    return {
+        'url': url,
+        'norm': norm,
+        'pid_str': pid_str,
+        'url_pid': url_pid,
+        'target_pid': target_pid,
+        'url_arxiv': url_arxiv,
+        'url_arxiv_ver': url_arxiv_ver,
+        'url_doi': url_doi,
+        'paper_meta': paper_meta,
+        'canonical_key': canonical_key,
+        'resolved_keys': set(resolved_keys),
+    }
+
+
+def _match_previous_work(work, ev, api_base_url=PUBLIC_API):
+    """Resolve work canonical key, verify identity consistency, and classify capture level."""
+    ident = _work_identity_bundle(work, ev, api_base_url=api_base_url)
+    norm = ident['norm']
+    pid_str = ident['pid_str']
+    url_pid = ident['url_pid']
+    target_pid = ident['target_pid']
+    url_arxiv = ident['url_arxiv']
+    url_arxiv_ver = ident['url_arxiv_ver']
+    url_doi = ident['url_doi']
+    paper_meta = ident['paper_meta']
+    canonical_key = ident['canonical_key']
+    read_depth = work.get('read_depth')
 
     # Check internal identity agreement
     if pid_str and url_pid and pid_str != url_pid:
         return 'conflict', None, f'paper_id={pid_str} contradicts URL paper {url_pid}', None
 
-    paper_meta = ev['papers_by_id'].get(pid_str) if (ev and pid_str) else None
-    if paper_meta and url_arxiv and paper_meta.get('arxiv') and str(paper_meta['arxiv']).lower() != url_arxiv:
-        return 'conflict', None, f'paper_id={pid_str} arxiv={paper_meta["arxiv"]} contradicts URL arxiv={url_arxiv}', None
+    meta_arxiv = (
+        canonical_arxiv_id(str(paper_meta['arxiv']))
+        if (isinstance(paper_meta, dict) and paper_meta.get('arxiv'))
+        else None
+    )
+    raw_meta_arxiv = paper_meta.get('arxiv') if isinstance(paper_meta, dict) else None
+    if meta_arxiv and url_arxiv and meta_arxiv != url_arxiv:
+        return 'conflict', None, f'paper_id={pid_str} arxiv={raw_meta_arxiv} contradicts URL arxiv={url_arxiv}', None
 
-    canonical_key = None
-    if pid_str:
-        canonical_key = f'paper:{pid_str}'
-    elif url_pid:
-        canonical_key = f'paper:{url_pid}'
-    elif url_arxiv:
-        canonical_key = f'arxiv:{url_arxiv}'
-    elif norm:
-        canonical_key = f'url:{norm}'
+    if ev and meta_arxiv:
+        if norm:
+            frec = ev['fetched_urls'].get(norm)
+            if frec:
+                f_urls = {normalize_url_for_match(frec.get('url')), normalize_url_for_match((frec.get('metadata') or {}).get('final_url'))}
+                c_err = _direct_urls_contradict_api_arxiv({u for u in f_urls if u}, meta_arxiv, pid_str, raw_meta_arxiv)
+                if c_err:
+                    return 'conflict', None, c_err, None
+            for _, sitem in ev.get('search_result_urls', {}).get(norm, []):
+                c_err = _row_contradicts_api_arxiv(sitem, meta_arxiv, pid_str, raw_meta_arxiv)
+                if c_err:
+                    return 'conflict', None, c_err, None
+        if url_doi:
+            for _, sitem in ev.get('search_result_dois', {}).get(url_doi, []):
+                c_err = _row_contradicts_api_arxiv(sitem, meta_arxiv, pid_str, raw_meta_arxiv)
+                if c_err:
+                    return 'conflict', None, c_err, None
 
     ev_id = work.get('evidence_id')
     if ev_id:
@@ -148,7 +429,16 @@ def _match_previous_work(work, ev, api_base_url=PUBLIC_API):
             rec = ev['verified_records_by_id'][ev_id]
             payload = ev['verified_payloads_by_id'].get(ev_id)
             matched, reason = _evidence_matches_work(
-                rec, payload, pid_str=pid_str or url_pid, url_norm=norm, arxiv_id=url_arxiv
+                rec,
+                payload,
+                pid_str=target_pid,
+                url_norm=norm,
+                arxiv_id=url_arxiv,
+                arxiv_ver=url_arxiv_ver,
+                doi=url_doi,
+                read_depth=read_depth,
+                paper_meta=paper_meta,
+                ev=ev,
             )
             if not matched:
                 return 'inconsistent_ev', ev_id, reason, canonical_key
@@ -167,19 +457,67 @@ def _match_previous_work(work, ev, api_base_url=PUBLIC_API):
             return ('cited_only' if lvl == 'captured' else lvl), ev_id, None, canonical_key
         return 'unverifiable', ev_id, f'evidence_id "{ev_id}" not captured in ledger', canonical_key
 
-    target_pid = pid_str or url_pid
-    if ev and target_pid and target_pid in ev['papers_by_id']:
-        # If non-API URL also supplied, verify it matches paper's known arxiv if both exist
-        return 'captured', f'paper:{target_pid}', None, canonical_key
+    if target_pid:
+        if not (ev and target_pid in ev['papers_by_id']):
+            return ('cited_only' if norm else 'unverifiable'), None, None, canonical_key
+        api_ok, _ = _api_paper_supports_depth(ev['papers_by_id'][target_pid], read_depth)
+        if api_ok:
+            return 'captured', f'paper:{target_pid}', None, canonical_key
+        # API alone cannot certify deep reads (e.g. full_text); allow corroborating direct public fetch to satisfy it.
+        if norm and norm in ev['fetched_urls']:
+            rec = ev['fetched_urls'][norm]
+            d_ok, _ = _direct_fetch_supports_depth(rec, ev['verified_payloads_by_id'].get(rec['evidence_id']), read_depth)
+            if d_ok:
+                return 'captured', rec['evidence_id'], None, canonical_key
+        if url_arxiv:
+            for rec, cap_ver in ev.get('fetched_arxiv', {}).get(url_arxiv, []):
+                if arxiv_versions_compatible(cap_ver, url_arxiv_ver):
+                    d_ok, _ = _direct_fetch_supports_depth(rec, ev['verified_payloads_by_id'].get(rec['evidence_id']), read_depth)
+                    if d_ok:
+                        return 'captured', rec['evidence_id'], None, canonical_key
+        if url_doi and url_doi in ev.get('fetched_dois', {}):
+            rec = ev['fetched_dois'][url_doi]
+            d_ok, _ = _direct_fetch_supports_depth(rec, ev['verified_payloads_by_id'].get(rec['evidence_id']), read_depth)
+            if d_ok:
+                return 'captured', rec['evidence_id'], None, canonical_key
+        return ('cited_only' if norm else 'unverifiable'), None, None, canonical_key
 
     if ev and norm and norm in ev['fetched_urls']:
-        return 'captured', ev['fetched_urls'][norm]['evidence_id'], None, canonical_key
+        rec = ev['fetched_urls'][norm]
+        d_ok, _ = _direct_fetch_supports_depth(rec, ev['verified_payloads_by_id'].get(rec['evidence_id']), read_depth)
+        if d_ok:
+            return 'captured', rec['evidence_id'], None, canonical_key
 
     if ev and url_arxiv:
         if url_arxiv in ev['papers_by_arxiv']:
-            return 'captured', f'arxiv:{url_arxiv}', None, canonical_key
-        for f_url, rec in ev['fetched_urls'].items():
-            if _extract_arxiv_from_url(f_url) == url_arxiv:
+            a_ok, _ = _api_paper_supports_depth(ev['papers_by_arxiv'][url_arxiv], read_depth)
+            if a_ok:
+                return 'captured', f'arxiv:{url_arxiv}', None, canonical_key
+        for rec, cap_ver in ev.get('fetched_arxiv', {}).get(url_arxiv, []):
+            if arxiv_versions_compatible(cap_ver, url_arxiv_ver):
+                d_ok, _ = _direct_fetch_supports_depth(rec, ev['verified_payloads_by_id'].get(rec['evidence_id']), read_depth)
+                if d_ok:
+                    return 'captured', rec['evidence_id'], None, canonical_key
+
+    if ev and url_doi and url_doi in ev.get('fetched_dois', {}):
+        rec = ev['fetched_dois'][url_doi]
+        d_ok, _ = _direct_fetch_supports_depth(rec, ev['verified_payloads_by_id'].get(rec['evidence_id']), read_depth)
+        if d_ok:
+            return 'captured', rec['evidence_id'], None, canonical_key
+
+    if ev:
+        candidates = []
+        if norm:
+            candidates.extend(ev.get('search_result_urls', {}).get(norm, []))
+        if url_arxiv:
+            for rec, cap_ver, item in ev.get('search_result_arxiv', {}).get(url_arxiv, []):
+                if arxiv_versions_compatible(cap_ver, url_arxiv_ver):
+                    candidates.append((rec, item))
+        if url_doi:
+            candidates.extend(ev.get('search_result_dois', {}).get(url_doi, []))
+        for rec, item in candidates:
+            s_ok, _ = _search_row_supports_depth(item, read_depth)
+            if s_ok:
                 return 'captured', rec['evidence_id'], None, canonical_key
 
     return ('cited_only' if norm else 'unverifiable'), None, None, canonical_key
@@ -415,16 +753,20 @@ def validate_idea_payload(
                             )
                         )
                     level, _, detail, canon_key = _match_previous_work(w, ev, api_base_url=api_base_url)
-                    if canon_key:
-                        if canon_key in distinct_work_keys:
+                    if level != 'conflict':
+                        w_keys = _work_identity_bundle(w, ev, api_base_url=api_base_url)['resolved_keys']
+                        overlap = sorted(w_keys & distinct_work_keys)
+                        if overlap:
                             errors.append(
                                 _issue(
                                     'L1',
                                     'DUPLICATE_PREVIOUS_WORK',
-                                    f'previous_work[{idx}] repeats canonical work {canon_key!r}; cite >= 3 distinct works.',
+                                    f'previous_work[{idx}] repeats canonical work {overlap[0]!r}; cite >= 3 distinct works.',
                                     f'previous_work[{idx}]',
                                 )
                             )
+                        distinct_work_keys.update(w_keys)
+                    elif canon_key:
                         distinct_work_keys.add(canon_key)
                     if level == 'conflict':
                         errors.append(_issue('L2', 'INCONSISTENT_WORK_IDENTITY', detail, f'previous_work[{idx}]'))
