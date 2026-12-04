@@ -220,7 +220,26 @@ def _make_handler(state):
                         ]
                     },
                 )
+            elif parts.path == '/oa/works/doi:10.48550/arxiv.hep-th/9901001':
+                self._send_json(200, {'id': 'https://openalex.org/W_LEGACY', 'display_name': 'Legacy Seed', 'publication_date': '1999-01-01', 'cited_by_count': 3})
             elif parts.path == '/oa/works':
+                if 'W_LEGACY' in parts.query:
+                    self._send_json(
+                        200,
+                        {
+                            'meta': {'count': 1},
+                            'results': [
+                                {
+                                    'display_name': 'Legacy Followup Paper',
+                                    'doi': 'https://doi.org/10.1000/legacy-cit',
+                                    'publication_date': '2025-05-01',
+                                    'primary_location': {'landing_page_url': 'https://example.org/legacy-cit'},
+                                    'abstract_inverted_index': {'Legacy': [0], 'cit': [1]},
+                                }
+                            ],
+                        },
+                    )
+                    return
                 self._send_json(
                     200,
                     {
@@ -372,6 +391,12 @@ class KnowledgeMockTests(unittest.TestCase):
             cit = citing_papers('2501.00101', ledger=ledger)
             self.assertEqual(cit['source'], 'semanticscholar')
             self.assertEqual(cit['papers'][0]['title'], 'Followup S2 Work')
+
+            # Legacy arXiv IDs resolve directly via DOI without falling back to exact-title search
+            os.environ['INSIGHTPRO_OPENALEX_BASE'] = f'{self.base}/oa'
+            cit_legacy = citing_papers('hep-th/9901001', ledger=ledger)
+            self.assertEqual(cit_legacy['source'], 'openalex')
+            self.assertEqual(cit_legacy['papers'][0]['title'], 'Legacy Followup Paper')
 
             fetched = fetch_url(f'{self.base}/page.html', find='mechanism', ledger=ledger, task_dir=tdir)
             self.assertEqual(fetched['title'], 'Paper HTML')

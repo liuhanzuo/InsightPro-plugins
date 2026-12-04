@@ -13,6 +13,7 @@ from urllib.request import Request, urlopen
 import xml.etree.ElementTree as ET
 
 from .. import CORE_VERSION
+from ..evidence.ledger import canonical_arxiv_id, canonical_doi
 from ..utils import (
     atomic_write_bytes,
     atomic_write_json,
@@ -480,12 +481,12 @@ def search_web(query, source='arxiv', limit=8, sort='relevance', *, ledger=None,
 
 
 def _citing_openalex(ref, limit, ledger=None, timeout=60):
-    m = re.match(r'(?i)^(?:arxiv:)?(\d{4}\.\d{4,5})(?:v\d+)?$', ref)
-    d = re.match(r'(?i)^(?:doi:|https?://doi\.org/)?(10\.\d{4,9}/\S+)$', ref)
+    arx = canonical_arxiv_id(ref)
+    doi = canonical_doi(ref)
     oa = _openalex_base()
-    if m or d:
-        doi = '10.48550/arxiv.' + m.group(1) if m else d.group(1)
-        work_url = oa + '/works/doi:' + doi
+    if arx or doi:
+        resolved_doi = f'10.48550/arxiv.{arx}' if arx else doi
+        work_url = oa + '/works/doi:' + resolved_doi
         work = json.loads(download_source(work_url, ledger=ledger, title=f'OpenAlex work: {ref}', timeout=timeout)[0])
     else:
         search_url = oa + '/works?' + urlencode({'search': ref, 'per-page': 5})
@@ -526,11 +527,13 @@ def _citing_openalex(ref, limit, ledger=None, timeout=60):
 
 
 def _citing_s2(ref, limit, ledger=None, timeout=60):
-    m = re.match(r'(?i)^(?:arxiv:)?(\d{4}\.\d{4,5})(?:v\d+)?$', ref)
-    d = re.match(r'(?i)^(?:doi:|https?://doi\.org/)?(10\.\d{4,9}/\S+)$', ref)
+    arx = canonical_arxiv_id(ref)
+    doi = canonical_doi(ref)
     base = _s2_base()
-    if m or d:
-        key = 'arXiv:' + m.group(1) if m else 'DOI:' + d.group(1)
+    if arx:
+        key = 'arXiv:' + arx
+    elif doi:
+        key = 'DOI:' + doi
     else:
         search_url = base + '/search/match?' + urlencode({'query': ref, 'fields': 'title'})
         found = json.loads(download_source(search_url, ledger=ledger, title=f'S2 match: {ref}', timeout=timeout)[0]).get('data', [])

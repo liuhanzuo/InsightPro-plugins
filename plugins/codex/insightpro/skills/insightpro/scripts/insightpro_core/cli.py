@@ -327,7 +327,15 @@ def _cmd_register_evidence(args):
     if tdir is None:
         raise ValueError('register-evidence requires --task-dir or --task-id')
     ledger = EvidenceLedger.for_task(tdir, actor=args.actor, enabled=False if args.no_log else None)
-    content = Path(args.content_file).read_text(encoding='utf-8') if args.content_file else args.content
+    raw_content = Path(args.content_file).read_text(encoding='utf-8') if args.content_file else args.content
+    content = raw_content
+    if isinstance(raw_content, str) and raw_content.lstrip().startswith('{'):
+        try:
+            parsed = json.loads(raw_content)
+        except ValueError:
+            parsed = None
+        if isinstance(parsed, dict):
+            content = parsed
     meta = json.loads(args.metadata) if args.metadata else {}
     rec = ledger.register_evidence(
         source_type=args.source_type,
