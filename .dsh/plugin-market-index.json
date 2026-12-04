@@ -65,7 +65,7 @@
           "source": {
             "type": "git",
             "url": "https://github.com/liuhanzuo/InsightPro-plugins",
-            "commit": "42ab9e20e89ecb081eeb4092fc24f131125a75bb",
+            "commit": "878bea9c225eadf674a4b3e4625f58e1858f4513",
             "path": "plugins/dsh/insightpro"
           },
           "engines": {

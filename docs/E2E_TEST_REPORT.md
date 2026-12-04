@@ -1,6 +1,6 @@
 # InsightPro Cross-Harness E2E Test Report (`v0.3.0`)
 
-This report documents automated verification, marketplace/package validation, and live end-to-end (E2E) research runs on `main` (`v0.3.0`, post-fix baseline `b1cf432` / `c33dfc2` / `b179034`) across all supported agent harnesses, including native orchestrator and ultra-reasoning workflows.
+This report documents automated verification, marketplace/package validation, and live end-to-end (E2E) research runs on `main` (`v0.3.0`, post-fix baseline `5dc0b38` / `638dd29` / `b8a3e1e`) across all supported agent harnesses, including native orchestrator and ultra-reasoning workflows.
 
 > **Disclaimer**: Deterministic `insightpro_cli.py validate` certifies structural schema compliance, SHA-256 immutable evidence capture, and version-bound review invariants. It does **not** certify scientific novelty or experimental correctness.
 
@@ -49,13 +49,13 @@ All baseline E2E runs targeted the live domain **`adaptive-compute-termination`*
 | **AGY Single** | `agy 1.5.23` (`gemini-4-neon-xhigh`) | `743.9s` | N/A (`strict_single`) | `1` (`main`) / `11` recs (`7` / `27` / `7` / `4` / `4`) | `v001` | `17.8 KB` / `25.7 KB` / `5.6 KB` / `0.7 KB` | **`verified`** (`0` err, `0` warn, `0` failures) |
 | **Codex Multi** | `codex 0.172.0` (`gpt-6.2-sol` `xhigh`) | `779.7s` | `spawn_agent`, `worker-brief` ×3 | `4` (`explorer-ip`, `checker-web`, `critic-1`, `main`) / `45` recs (`4` / `20` / `7` / `39` / `41`) | `v001 → critique(revise) → revision_response → v002 → selection` | `12.3 KB` / `26.8 KB` / `17.4 KB` / `0.9 KB` | **`verified`** (`0` err, `0` warn, `0` failures) |
 | **DSH Multi** | `dsh 0.2.2-rc.5` (`deepseek-flash` `max`) | `1314.4s` | `subagent` ×2, `subagent_fork` ×1, `wait_agent` ×3, `worker-brief` ×4 | `3` (`explorer-ip`, `checker-web`, `main`) / `77` recs (`53` / `85` / `18` / `22` / `24`) | `v001 → critique(revise) → revision_response → v002 → selection` | `29.7 KB` / `39.3 KB` / `19.6 KB` / `0.9 KB` | **`verified`** (`0` err, `0` warn, `0` failures) |
-| **AGY Multi** (post-`b1cf432`) | `agy 1.5.23` (`gemini-4-neon-xhigh`) | `1387.2s` | `invoke_subagent` ×3, `worker-brief` ×4 | `3` (`explorer-ip`, `checker-web`, `main`) / `24` recs (`17` / `66` / `13` / `1` / `6`) | `v001 → critique(revise) → revision_response → v002 → selection` | `23.7 KB` / `30.4 KB` / `7.6 KB` / `1.0 KB` | **`verified`** (`0` err, `0` warn, `0` failures) |
+| **AGY Multi** (post-`5dc0b38`) | `agy 1.5.23` (`gemini-4-neon-xhigh`) | `1387.2s` | `invoke_subagent` ×3, `worker-brief` ×4 | `3` (`explorer-ip`, `checker-web`, `main`) / `24` recs (`17` / `66` / `13` / `1` / `6`) | `v001 → critique(revise) → revision_response → v002 → selection` | `23.7 KB` / `30.4 KB` / `7.6 KB` / `1.0 KB` | **`verified`** (`0` err, `0` warn, `0` failures) |
 
 ---
 
 ## 4. Native Orchestrator & Ultra Multi-Agent Verification
 
-Both high-capability native orchestrator/ultra modes were tested live on `adaptive-compute-termination` against the hardened `b1cf432` Core.
+Both high-capability native orchestrator/ultra modes were tested live on `adaptive-compute-termination` against the hardened `5dc0b38` Core.
 
 ### 4.1 Codex `gpt-6.2-sol` (`model_reasoning_effort="ultra"`)
 
@@ -85,9 +85,9 @@ Both high-capability native orchestrator/ultra modes were tested live on `adapti
 
 ---
 
-## 5. Defects Caught During E2E & Structural Hardening (`b1cf432`)
+## 5. Defects Caught During E2E & Structural Hardening (`5dc0b38`)
 
-Live E2E testing and a follow-up single-round independent audit exposed two pre-fix L2 defects plus 10 edge cases, all resolved structurally in `b1cf432` (and re-verified via unit tests and live `AGY Multi`, `Codex Ultra`, and `AGY Orchestrator` runs):
+Live E2E testing and a follow-up single-round independent audit exposed two pre-fix L2 defects plus 10 edge cases, all resolved structurally in `5dc0b38` (and re-verified via unit tests and live `AGY Multi`, `Codex Ultra`, and `AGY Orchestrator` runs):
 
 1. **Snapshot Indexing for `web-search` & `arxiv-search` (`payload['papers']`)**: Pre-fix `AGY Multi` failed (`5` `EVIDENCE_WORK_MISMATCH` errors) because L2 ledger indexing read `payload['results']` / `payload['works']` but skipped `payload['papers']` returned by `arxiv-search` and `web-search`. Unified row identity extraction fixed this (`0` mismatch errors in post-fix `AGY Multi`).
 2. **Canonical Scholarly Identity & Alias Deduplication**: Unified URL normalization, bare/prefixed DOI matching (including `#` / `%23`), arXiv ID parsing (handling versioned vs. versionless links, legacy `.subject-class` paths, and `%61bs` URL encoding), and Union-Find alias merging (`alias_parent`) so equivalent references and `DUPLICATE_PREVIOUS_WORK` checks resolve consistently.
