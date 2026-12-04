@@ -1,18 +1,15 @@
 """Public scholarly search, forward-citation lookup, and bounded source reading with ledger integration."""
 from html.parser import HTMLParser
-import http.client
-import ipaddress
 import json
 import os
 from pathlib import Path
 import re
-import socket
 import subprocess
 import tempfile
 import time
 from urllib.error import HTTPError
-from urllib.parse import urlencode, urljoin, urlsplit, urlunsplit
-from urllib.request import HTTPRedirectHandler, HTTPSHandler, Request, build_opener, getproxies, proxy_bypass
+from urllib.parse import urlencode, urlsplit, urlunsplit
+from urllib.request import Request, urlopen
 import xml.etree.ElementTree as ET
 
 from .. import CORE_VERSION
@@ -30,14 +27,10 @@ from ..utils import (
 MAX_BYTES = 12_000_000
 MAX_EXTRACTED_CHARS = 4_000_000
 ATOM_NS = {'a': 'http://www.w3.org/2005/Atom', 'x': 'http://arxiv.org/schemas/atom'}
-# RFC 2544 benchmarking block is also used by transparent local TUN proxies (e.g., Clash/Mihomo/Surge) for Fake-IP DNS.
-_FAKE_IP_TUN_NET = ipaddress.ip_network('198.18.0.0/15')
-_NON_PUBLIC_DOMAINS = ('localhost', 'local', 'internal', 'home.arpa', 'lan', 'localdomain')
-_DNS_LABEL_RE = re.compile(r'[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?')
 
 
 class UnsafeUrlError(ValueError):
-    """Raised when a URL or redirect target violates public HTTPS / origin safety policy."""
+    """Raised when a URL violates public HTTPS / origin policy."""
 
 
 def _openalex_base():
@@ -145,206 +138,36 @@ def _https_paper(row):
     return out
 
 
-def _normalize_ip(ip):
-    """Unwrap IPv4-mapped IPv6 addresses so policy checks apply uniformly."""
-    if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped is not None:
-        return ip.ipv4_mapped
-    return ip
-
-
-def _is_strictly_public_ip(ip):
-    """Allow only globally unicast routable IPs (excluding multicast/private/reserved/site-local)."""
-    ip = _normalize_ip(ip)
-    return bool(
-        ip.is_global
-        and not ip.is_private
-        and not ip.is_loopback
-        and not ip.is_link_local
-        and not ip.is_multicast
-        and not ip.is_reserved
-        and not ip.is_unspecified
-        and not getattr(ip, 'is_site_local', False)
-    )
-
-
-def _allow_tun_fake_ip(host=None):
-    """Permit RFC 2544 TUN Fake-IP DNS resolutions only under a non-bypassed HTTPS proxy or explicit opt-in."""
-    opt_in = os.environ.get('INSIGHTPRO_ALLOW_TUN_FAKE_IP', '').strip().lower() in ('1', 'true', 'yes')
-    if opt_in:
-        return True
-    proxies = getproxies()
-    if not proxies.get('https'):
-        return False
-    if host and proxy_bypass(host):
-        return False
-    return True
-
-
-def _is_allowed_resolved_ip(ip, host=None):
-    """Check whether a DNS-resolved IP is globally routable (or an explicitly enabled TUN Fake-IP)."""
-    ip = _normalize_ip(ip)
-    if _is_strictly_public_ip(ip):
-        return True
-    return bool(_allow_tun_fake_ip(host) and isinstance(ip, ipaddress.IPv4Address) and ip in _FAKE_IP_TUN_NET)
-
-
-def _validate_host_identity(raw_host):
-    """Validate host spelling and return `(is_ip_literal, canonical_host)` without rewriting semantics."""
-    host = str(raw_host or '').strip()
-    if not host or host.startswith('.') or host.endswith('.') or '..' in host:
-        raise UnsafeUrlError(f'Private or non-public hostname is not allowed: {host}')
-
-    # Parse direct IP literals first cleanly; direct IPs NEVER benefit from Fake-IP allowance.
-    try:
-        ip_literal = ipaddress.ip_address(host)
-    except ValueError:
-        ip_literal = None
-    if ip_literal is not None:
-        if not _is_strictly_public_ip(ip_literal):
-            raise UnsafeUrlError(f'Non-global IP address is not allowed: {host}')
-        return True, str(ip_literal)
-
-    try:
-        ascii_host = host.encode('idna').decode('ascii').lower()
-        roundtrip_host = ascii_host.encode('ascii').decode('idna').encode('idna').decode('ascii').lower()
-    except UnicodeError as exc:
-        raise UnsafeUrlError(f'Invalid internationalized hostname {host!r}: {exc}') from exc
-    if roundtrip_host != ascii_host:
-        raise UnsafeUrlError(f'Non-canonical internationalized hostname {host!r}')
-
-    if len(ascii_host) > 253 or any(ascii_host == d or ascii_host.endswith('.' + d) for d in _NON_PUBLIC_DOMAINS):
-        raise UnsafeUrlError(f'Private or non-public hostname is not allowed: {host}')
-
-    labels = ascii_host.split('.')
-    if len(labels) < 2 or any(not _DNS_LABEL_RE.fullmatch(lbl) for lbl in labels):
-        raise UnsafeUrlError(f'Private or non-public hostname is not allowed: {host}')
-
-    tld = labels[-1]
-    if not ((tld.isalpha() and len(tld) >= 2) or (tld.startswith('xn--') and len(tld) > 4)):
-        raise UnsafeUrlError(f'Private or non-public hostname is not allowed: {host}')
-
-    return False, ascii_host
-
-
-def _resolve_and_validate_host(raw_host, port):
-    """Resolve `raw_host` via DNS and enforce public-IP policy on every returned address."""
-    is_ip_literal, canonical_host = _validate_host_identity(raw_host)
-    try:
-        infos = socket.getaddrinfo(canonical_host, port, type=socket.SOCK_STREAM)
-    except OSError as exc:
-        raise ValueError(f'DNS resolution failed for {canonical_host!r}: {exc}') from exc
-    if not infos:
-        raise ValueError(f'No addresses resolved for {canonical_host!r}')
-
-    fake_ip_opt_in = os.environ.get('INSIGHTPRO_ALLOW_TUN_FAKE_IP', '').strip().lower() in ('1', 'true', 'yes')
-    for info in infos:
-        sockaddr = info[4]
-        ip_str = sockaddr[0].split('%', 1)[0]
-        ip = ipaddress.ip_address(ip_str)
-        allowed = _is_strictly_public_ip(ip) if is_ip_literal else _is_allowed_resolved_ip(ip, canonical_host)
-        if not allowed:
-            norm = _normalize_ip(ip)
-            if not is_ip_literal and not fake_ip_opt_in and isinstance(norm, ipaddress.IPv4Address) and norm in _FAKE_IP_TUN_NET:
-                raise UnsafeUrlError(
-                    f'Host {canonical_host!r} resolved to RFC 2544 / non-global IP {ip_str} '
-                    '(set INSIGHTPRO_ALLOW_TUN_FAKE_IP=1 only behind a trusted TUN proxy)'
-                )
-            raise UnsafeUrlError(f'Host {canonical_host!r} resolved to non-global IP {ip_str}')
-    return canonical_host, infos
-
-
-def _canonicalize_url_host(url):
-    """Canonicalize URL host to validated lowercase ASCII/punycode (or normalized IP) before transport."""
-    raw = str(url or '').strip()
-    parts = urlsplit(raw)
-    if not parts.scheme or not parts.netloc:
-        return raw
+def _validate_public_url(url):
+    """Match InsightPro/tools/web_search.py: require an HTTPS public URL (unless an explicit INSIGHTPRO_*_BASE override)."""
+    parts = urlsplit(str(url or '').strip())
+    if not parts.scheme or not parts.netloc or parts.username or parts.password:
+        raise UnsafeUrlError(f'Unsafe or malformed public URL: {url}')
     origin = _origin_key(parts)
     if origin is not None and origin in _allowed_override_origins():
+        return
+    if parts.scheme.lower() != 'https':
+        raise UnsafeUrlError(f'An HTTPS public source URL is required: {url}')
+
+
+def _prepare_request_url(url):
+    """Convert non-ASCII IDNA hostnames to ASCII punycode so HTTP Host headers never raise UnicodeEncodeError."""
+    raw = str(url or '').strip()
+    parts = urlsplit(raw)
+    host = parts.hostname or ''
+    if not host or host.isascii():
         return raw
-    is_ip_literal, canonical_host = _validate_host_identity(parts.hostname or '')
-    host_netloc = f'[{canonical_host}]' if is_ip_literal and ':' in canonical_host else canonical_host
+    try:
+        ascii_host = host.encode('idna').decode('ascii').lower()
+    except UnicodeError as exc:
+        raise UnsafeUrlError(f'Invalid internationalized hostname {host!r}: {exc}') from exc
+    host_netloc = f'[{ascii_host}]' if ':' in ascii_host else ascii_host
     try:
         port = parts.port
     except ValueError as exc:
         raise UnsafeUrlError(f'Unsafe or malformed public URL: {url}') from exc
     netloc = f'{host_netloc}:{port}' if port is not None else host_netloc
     return urlunsplit((parts.scheme.lower(), netloc, parts.path, parts.query, parts.fragment))
-
-
-def _validate_public_url(url, *, resolve_dns=True):
-    parts = urlsplit(str(url or '').strip())
-    if not parts.scheme or not parts.netloc or parts.username or parts.password:
-        raise UnsafeUrlError(f'Unsafe or malformed public URL: {url}')
-    try:
-        port = parts.port
-    except ValueError as exc:
-        raise UnsafeUrlError(f'Unsafe or malformed public URL: {url}') from exc
-    origin = _origin_key(parts)
-    if origin is not None and origin in _allowed_override_origins():
-        return
-    if parts.scheme.lower() != 'https':
-        raise UnsafeUrlError(f'An HTTPS public source URL is required: {url}')
-    is_ip_literal, canonical_host = _validate_host_identity(parts.hostname or '')
-    if is_ip_literal:
-        return
-    if resolve_dns:
-        _resolve_and_validate_host(canonical_host, port or 443)
-
-
-class _PinnedHTTPSConnection(http.client.HTTPSConnection):
-    """Pin direct HTTPS connections to validated DNS results so transport cannot rebind post-preflight."""
-
-    def connect(self):
-        host = str(self.host or '').strip()
-        clean_host = host[1:-1] if host.startswith('[') and host.endswith(']') else host
-        port = int(self.port or 443)
-        origins = _allowed_override_origins()
-        is_override = ('https', clean_host.lower(), port) in origins
-        if self._tunnel_host or is_override:
-            return super().connect()
-
-        canonical_host, infos = _resolve_and_validate_host(clean_host, port)
-        last_err = None
-        for family, socktype, proto, _, sockaddr in infos:
-            sock = None
-            try:
-                sock = socket.socket(family, socktype, proto)
-                if self.timeout is not socket._GLOBAL_DEFAULT_TIMEOUT:
-                    sock.settimeout(self.timeout)
-                if self.source_address:
-                    sock.bind(self.source_address)
-                sock.connect(sockaddr)
-                sock = self._context.wrap_socket(sock, server_hostname=canonical_host)
-                self.sock = sock
-                return
-            except OSError as exc:
-                last_err = exc
-                if sock is not None:
-                    try:
-                        sock.close()
-                    except OSError:
-                        pass
-        if last_err is not None:
-            raise last_err
-        raise OSError(f'Failed to connect to {host}:{port}')
-
-
-class _PinnedHTTPSHandler(HTTPSHandler):
-    """HTTPSHandler using `_PinnedHTTPSConnection` with default TLS verification context."""
-
-    def https_open(self, req):
-        return self.do_open(_PinnedHTTPSConnection, req, context=self._context)
-
-
-class _PublicWebRedirectHandler(HTTPRedirectHandler):
-    """Validate public HTTPS and non-private-IP policy on every redirect hop."""
-
-    def redirect_request(self, req, fp, code, msg, headers, newurl):
-        resolved = urljoin(req.full_url, newurl)
-        _validate_public_url(resolved)
-        resolved = _canonicalize_url_host(resolved)
-        return super().redirect_request(req, fp, code, msg, headers, resolved)
 
 
 def _wait_arxiv_throttle():
@@ -372,11 +195,10 @@ def _is_arxiv_url(url):
 
 
 def download_source(url, *, ledger=None, source_type='web', title=None, timeout=60, is_arxiv=False):
-    """Download an HTTPS source (<= 12 MB) enforcing hop policy and per-provider throttling."""
+    """Download an HTTPS source (<= 12 MB) enforcing HTTPS-or-override policy and per-provider throttling."""
     _validate_public_url(url)
-    req_url = _canonicalize_url_host(url)
+    req_url = _prepare_request_url(url)
     ua = f'InsightPro-research/{CORE_VERSION} (source verification)'
-    opener = build_opener(_PublicWebRedirectHandler(), _PinnedHTTPSHandler())
     last_exc = None
     arxiv_mode = is_arxiv or source_type == 'arxiv' or _is_arxiv_url(url)
 
@@ -384,7 +206,7 @@ def download_source(url, *, ledger=None, source_type='web', title=None, timeout=
         if arxiv_mode:
             _wait_arxiv_throttle()
         try:
-            with opener.open(Request(req_url, headers={'User-Agent': ua}), timeout=timeout) as resp:
+            with urlopen(Request(req_url, headers={'User-Agent': ua}), timeout=timeout) as resp:
                 raw = resp.read(MAX_BYTES + 1)
                 meta = {
                     'url': url,
@@ -862,7 +684,7 @@ def fetch_url(
     upgraded URL.
     """
     url = https_upgrade(url)
-    _validate_public_url(url, resolve_dns=False)
+    _validate_public_url(url)
     should_persist_cache = True if persist_cache is None else bool(persist_cache)
     task_path = Path(task_dir).resolve() if task_dir is not None else None
     expected_gen = getattr(ledger, '_expected_generation', None) if (ledger is not None and ledger.enabled) else None

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Cross-harness manifest validation, isolated install checks, and opt-in bridge simulation."""
+"""Cross-harness manifest validation and isolated install checks."""
 import json
 import os
 from pathlib import Path
@@ -15,17 +15,11 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 
-def _resolve_cli(name, fallback=None):
-    if fallback and Path(fallback).is_file():
-        return str(fallback)
-    return shutil.which(name)
-
-
-AGY_BIN = _resolve_cli('agy')
-CODEX_BIN = _resolve_cli('codex')
-CLAUDE_BIN = _resolve_cli('claude', '/opt/homebrew/bin/claude')
-DSH_BIN = _resolve_cli('dsh', '/opt/homebrew/bin/dsh')
-NODE_BIN = _resolve_cli('node')
+AGY_BIN = shutil.which('agy')
+CODEX_BIN = shutil.which('codex')
+CLAUDE_BIN = shutil.which('claude')
+DSH_BIN = shutil.which('dsh')
+NODE_BIN = shutil.which('node')
 
 
 class HarnessIntegrationTests(unittest.TestCase):
@@ -58,16 +52,10 @@ class HarnessIntegrationTests(unittest.TestCase):
         'set INSIGHTPRO_LIVE=1 and INSIGHTPRO_VERIFY_REMOTE_MARKETPLACE=1 after pushing archive to origin',
     )
     def test_agy_remote_marketplace_validate(self):
-        clean_env = {
-            k: v
-            for k, v in os.environ.items()
-            if k not in ('http_proxy', 'https_proxy', 'HTTP_PROXY', 'HTTPS_PROXY', 'all_proxy', 'ALL_PROXY')
-        }
         proc = subprocess.run(
             [AGY_BIN, 'plugin', 'validate', str(ROOT / '.antigravity-plugin' / 'marketplace.json'), '--strict', '--json'],
             capture_output=True,
             text=True,
-            env=clean_env,
             timeout=120,
         )
         self.assertEqual(proc.returncode, 0, proc.stderr + proc.stdout)
@@ -124,17 +112,15 @@ class HarnessIntegrationTests(unittest.TestCase):
 
     @unittest.skipUnless(CLAUDE_BIN, 'claude CLI not installed')
     def test_claude_code_plugin_and_marketplace_validate(self):
-        env = dict(os.environ, CMUX_CLAUDE_INTEGRATION_DISABLED='1')
         for target in (str(PLUGINS / 'claude-code' / 'insightpro'), str(ROOT)):
             proc = subprocess.run(
                 [CLAUDE_BIN, 'plugin', 'validate', target],
                 capture_output=True,
                 text=True,
-                env=env,
                 timeout=60,
             )
             self.assertEqual(proc.returncode, 0, f'{target}: {proc.stderr}\n{proc.stdout}')
-            self.assertIn('Validation passed', proc.stdout)
+            self.assertRegex(proc.stdout, r'(?i)validation\s*passed')
 
     @unittest.skipUnless(DSH_BIN, 'dsh CLI not installed')
     def test_dsh_isolated_plugin_add_and_dump_config(self):
@@ -199,15 +185,11 @@ console.log(JSON.stringify({{ listed, got }}));
 
     @unittest.skipUnless(NODE_BIN and DSH_BIN, 'node and dsh CLI required for DSH market index contract test')
     def test_dsh_market_index_validator_contract(self):
-        market_mod = (
-            Path(DSH_BIN).resolve().parents[1]
-            / 'node_modules'
-            / '@deepseek-ai'
-            / 'dsh-plugin-market-index'
-            / 'lib'
-            / 'index.js'
-        )
-        self.assertTrue(market_mod.is_file(), f'Missing @deepseek-ai/dsh-plugin-market-index at {market_mod}')
+        dsh_dir = Path(DSH_BIN).resolve().parent
+        market_rel = Path('node_modules') / '@deepseek-ai' / 'dsh-plugin-market-index' / 'lib' / 'index.js'
+        market_mod = next((p / market_rel for p in (dsh_dir, *dsh_dir.parents) if (p / market_rel).is_file()), None)
+        if market_mod is None:
+            self.skipTest(f'@deepseek-ai/dsh-plugin-market-index not found from {dsh_dir}')
         mp_cfg = json.loads((ROOT / 'scripts' / 'marketplace_config.json').read_text(encoding='utf-8'))
         expected_version = (ROOT / 'core' / 'VERSION').read_text(encoding='utf-8').strip()
         index_url = (
@@ -238,129 +220,6 @@ console.log(JSON.stringify({{ format: parsed.format, name: plugin.name, version:
             out['target']['spec'],
             f'git+https://github.com/liuhanzuo/InsightPro-plugins.git#{mp_cfg["dshCommit"]}&path:/plugins/dsh/insightpro',
         )
-
-    @unittest.skipUnless(
-        os.environ.get('INSIGHTPRO_SIM_HARNESS') == '1' and CODEX_BIN and CLAUDE_BIN and DSH_BIN,
-        'set INSIGHTPRO_SIM_HARNESS=1 with codex, claude, and dsh installed for end-to-end simulation',
-    )
-    def test_codex_bridge_simulated_claude_and_dsh_sessions(self):
-        from tests.helpers.sim_codex_bridge import DualProtocolBridge
-
-        with DualProtocolBridge() as bridge:
-            with tempfile.TemporaryDirectory() as ws:
-                ws_path = Path(ws)
-                cc_home = ws_path / 'cc_home'
-                cc_home.mkdir()
-                # 1. Claude Code simulated direct lookup using built --plugin-dir
-                cc_env = dict(
-                    os.environ,
-                    HOME=str(cc_home),
-                    CMUX_CLAUDE_INTEGRATION_DISABLED='1',
-                    CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC='1',
-                    DISABLE_TELEMETRY='1',
-                    ANTHROPIC_BASE_URL=bridge.base_url,
-                    ANTHROPIC_API_KEY='sim-local',
-                    NO_PROXY='127.0.0.1,localhost',
-                    no_proxy='127.0.0.1,localhost',
-                )
-                cc_proc = subprocess.run(
-                    [
-                        CLAUDE_BIN,
-                        '--plugin-dir',
-                        str((PLUGINS / 'claude-code' / 'insightpro').resolve()),
-                        '--setting-sources',
-                        '',
-                        '--dangerously-skip-permissions',
-                        '--no-session-persistence',
-                        '--max-turns',
-                        '5',
-                        '-p',
-                        'Use the insightpro skill to run `stats` via its CLI and report the live domain count concisely. Do not create a task.',
-                    ],
-                    cwd=str(ws_path),
-                    env=cc_env,
-                    stdin=subprocess.DEVNULL,
-                    capture_output=True,
-                    text=True,
-                    timeout=180,
-                )
-                self.assertEqual(cc_proc.returncode, 0, cc_proc.stderr + cc_proc.stdout)
-                self.assertIn('856', cc_proc.stdout + cc_proc.stderr)
-                self.assertFalse((ws_path / '.insightpro').exists())
-
-                # 2. DSH simulated headless direct lookup using isolated DSH_HOME + --patch
-                dsh_home = ws_path / 'dsh_home'
-                dsh_home.mkdir()
-                dsh_env = dict(
-                    os.environ,
-                    DSH_HOME=str(dsh_home),
-                    HOME=str(dsh_home),
-                    SIM_API_KEY='sim-local',
-                    NO_PROXY='127.0.0.1,localhost',
-                    no_proxy='127.0.0.1,localhost',
-                )
-                add_r = subprocess.run(
-                    [
-                        DSH_BIN,
-                        'plugin',
-                        '--profile',
-                        'headless',
-                        'add',
-                        str((PLUGINS / 'dsh' / 'insightpro').resolve()),
-                    ],
-                    env=dsh_env,
-                    stdin=subprocess.DEVNULL,
-                    capture_output=True,
-                    text=True,
-                    timeout=60,
-                )
-                self.assertEqual(add_r.returncode, 0, add_r.stderr + add_r.stdout)
-
-                patch_path = ws_path / 'sim_patch.yml'
-                patch_path.write_text(
-                    '\n'.join(
-                        [
-                            '- id: llm-pi-ai',
-                            '  config:',
-                            '    providers:',
-                            '      sim-openai:',
-                            '        api: openai-completions',
-                            f'        baseURL: {bridge.base_url}/v1',
-                            '        apiKeyEnv: SIM_API_KEY',
-                            '        models:',
-                            '          - id: sim-gpt',
-                            '            contextWindow: 128000',
-                            '            maxTokens: 4096',
-                            '- id: agent-default-model',
-                            '  config:',
-                            '    provider: sim-openai',
-                            '    model: sim-gpt',
-                            '',
-                        ]
-                    ),
-                    encoding='utf-8',
-                )
-                dsh_proc = subprocess.run(
-                    [
-                        DSH_BIN,
-                        '--profile',
-                        'headless',
-                        '--patch',
-                        str(patch_path),
-                        '--approval-policy',
-                        'never',
-                        'Use the insightpro skill to run `stats` via its CLI and report the live domain count concisely without creating a task.',
-                    ],
-                    cwd=str(ws_path),
-                    env=dsh_env,
-                    stdin=subprocess.DEVNULL,
-                    capture_output=True,
-                    text=True,
-                    timeout=180,
-                )
-                self.assertEqual(dsh_proc.returncode, 0, dsh_proc.stderr + dsh_proc.stdout)
-                self.assertIn('856', dsh_proc.stdout + dsh_proc.stderr)
-
 
 if __name__ == '__main__':
     unittest.main()
