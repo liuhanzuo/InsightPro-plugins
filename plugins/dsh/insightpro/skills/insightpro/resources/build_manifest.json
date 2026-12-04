@@ -3,10 +3,10 @@
   "schema_version": "1.0.0",
   "adapter": "dsh",
   "adapter_version": "0.3.0",
-  "source_tree_sha256": "e2d5b4c9cfb70e38d64f67269a4b3ef98f60f6a9e92bc8ae8bd65f68e9b3a2a0",
+  "source_tree_sha256": "97abb3f51beb02fdde1e8a7f7d821bb80b8b2b6064c8b3186db3b1c76e0bd296",
   "files": {
     "LICENSE": "065d8cdd099d0d069cceafcfbee435d9b9e67cf9e7e072e4dd7b66b1aa17386f",
-    "README.md": "4f7d91e6750d2c9dea0b7e5bd615552cf3f03b5ca82cac42467cc29e8b32bda1",
+    "README.md": "ddbed91e87bdc930e04f25f56fdaf351eb1ab9e4f33732ccbdf8f2ed219e11ac",
     "cordis.patch.yml": "171a769f2101103961d83497f2e8cf1a0c1079c47b6e23d39ef8ef8db581ef16",
     "index.js": "ed6905f7c4e501ff054f20c8fef306cee0f0ef15b9baa42753fa30d6171783b0",
     "package.json": "e20966ea5715764123b69b5160f186f3ec6dec3150c2ce0e94d58cb90c18e86b",

@@ -94,9 +94,17 @@ InsightPro adapts to how you invoke the host harness without taking over your se
 
 1. **Direct Lookup**: Domain discovery (`domains`), mechanism/problem inspection (`semantic`, `search`, `entry`), and paper lookup (`paper`, `papers`) answer directly from verified outputs—no Idea Card boilerplate or export is forced.
 2. **Single-Session / Strict Single Ideation**: Initialize a workspace with `init-task`, run 3-checkpoint API + public literature cross-checks (`web-search`, `web-citing`, `web-fetch`), save Idea Cards (`save-idea`), run 3-layer deterministic checks (`validate`), and export (`export`).
-3. **Harness-Native Multi-Agent**: Use AGY `/swarm` / `/teamwork` / `invoke_subagent`, Codex `spawn_agent`, Claude `Agent` / Agent Teams, or DSH `subagent` / `workflow` / Team mode. Coordinators build self-contained child prompts with `worker-brief`:
+3. **Harness-Native Multi-Agent**: Use AGY `/swarm` / `/teamwork` / `invoke_subagent` (including AGY Orchestrator `Plan → Execute` models), Codex `spawn_agent` (including `gpt-6.2-sol` / `ultra` multi-thread runs), Claude `Agent` / Agent Teams, or DSH `subagent` / `workflow` / Team mode. Coordinators build self-contained child prompts with `worker-brief`:
    - `--access shared-write`: Workers sharing writable storage log directly into isolated `evidence/shards/<actor>.jsonl` shards and locked `ideas/<id>/vNNN.json` versions.
    - `--access return-only`: Read-only or isolated-worktree workers run queries read-only and return structured JSON findings/drafts via native messaging for the parent coordinator to persist with `--actor` attribution and validate.
+
+---
+
+## Runtime Tips & Operational Notes
+
+- **Optional `pdftotext` for PDF fetching**: `web-fetch` extracts `.pdf` content via `pdftotext` (`brew install poppler` on macOS, `apt install poppler-utils` on Debian/Ubuntu). If `pdftotext` is not installed, fetching a `.pdf` URL records a clean `parse_or_schema_error` retrieval failure (which downgrades `validate` from `verified` to `partial`) and advises reading the HTML or abstract page (`https://arxiv.org/html/<id>` or `/abs/<id>`) instead.
+- **AGY Orchestrator (`gemini-pro-orchestrator-*`) & long headless runs**: Orchestrator models natively handle `Plan → Execute` handoffs and dispatch multi-round `invoke_subagent` workers without extra configuration. When running full multi-agent ideation headlessly via `agy -p`, pass a generous `--print-timeout` (or `--print-timeout 0` to wait until completion), or continue across turns with `agy --resume <conversation_id>`—all task shards, cards, and reviews under `.insightpro/tasks/<task_id>/` persist cleanly across turns.
+- **Codex multi-agent & `gpt-6.2-sol` (`ultra`)**: Native `spawn_agent` / `wait_agent` multi-thread workflows work out of the box with actor-sharded evidence when outbound network access is enabled (`-c sandbox_workspace_write.network_access=true`). For headless `codex exec` multi-agent runs, **omit `--ephemeral`** because subagent thread spawning requires rollout persistence on disk.
 
 ---
 
@@ -144,6 +152,7 @@ scripts/
 docs/
   ARCHITECTURE.md                  # Internal architecture & state invariants
   COMPATIBILITY.md                 # Per-harness test matrix, versions, and honest boundaries
+  E2E_TEST_REPORT.md               # Live single/multi-agent, AGY Orchestrator, and Codex Ultra E2E report
 tests/
   unit/                            # Fast isolated Core unit & contract tests
   integration/                     # Hooks, build consistency, and 4-harness CLI / marketplace tests
@@ -159,4 +168,4 @@ python3 -m unittest discover -s tests -v
 INSIGHTPRO_LIVE=1 INSIGHTPRO_VERIFY_REMOTE_MARKETPLACE=1 python3 -m unittest discover -s tests -v
 ```
 
-See [ARCHITECTURE.md](https://github.com/liuhanzuo/InsightPro-plugins/blob/lchen/docs/ARCHITECTURE.md) and [COMPATIBILITY.md](https://github.com/liuhanzuo/InsightPro-plugins/blob/lchen/docs/COMPATIBILITY.md) for full details. License: [MIT](LICENSE).
+See [ARCHITECTURE.md](https://github.com/liuhanzuo/InsightPro-plugins/blob/lchen/docs/ARCHITECTURE.md), [COMPATIBILITY.md](https://github.com/liuhanzuo/InsightPro-plugins/blob/lchen/docs/COMPATIBILITY.md), and [E2E_TEST_REPORT.md](https://github.com/liuhanzuo/InsightPro-plugins/blob/lchen/docs/E2E_TEST_REPORT.md) for full details. License: [MIT](LICENSE).
