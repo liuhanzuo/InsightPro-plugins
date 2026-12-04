@@ -19,9 +19,10 @@ Repository: `https://github.com/liuhanzuo/InsightPro-plugins` (branch `lchen` fo
 
 ### Antigravity (`agy`)
 
-**Workspace discovery (`.agents/plugins.json`)**: Cloning or opening this repository in Antigravity automatically discovers `plugins/agy/insightpro` via `.agents/plugins.json`. You can also validate the local plugin, its release archive, or the GitHub subfolder directly:
+**Workspace discovery (`.agents/plugins.json`)**: Cloning or opening this repository in Antigravity automatically discovers `plugins/agy/insightpro` via `.agents/plugins.json`. Install locally, or validate the local plugin, its release archive, or the GitHub subfolder directly:
 
 ```bash
+agy plugin install ./plugins/agy/insightpro
 agy plugin validate ./plugins/agy/insightpro --strict --json
 agy plugin validate ./.antigravity-plugin/dist/insightpro.zip --strict --json
 agy plugin validate https://github.com/liuhanzuo/InsightPro-plugins/tree/lchen/plugins/agy/insightpro --strict --json
@@ -33,14 +34,16 @@ agy plugin validate https://github.com/liuhanzuo/InsightPro-plugins/tree/lchen/p
 agy plugin validate .antigravity-plugin/marketplace.json --strict --json
 ```
 
-For manual installation into any workspace, copy or link `plugins/agy/insightpro` into `.agents/plugins/insightpro` (or user config). Includes `SKILL.md`, `hooks.json` (`PostToolUse` artifact validation), and InsightPro-scoped `rules/AGENTS.md`.
+For manual installation into any workspace, copy or link `plugins/agy/insightpro` into `.agents/plugins/insightpro` (or user config). Includes `SKILL.md`, `hooks.json` (`PostToolUse` artifact validation), and InsightPro-scoped `rules/AGENTS.md`. Note that AGY's built-in `research` subagent runs read-only without network access (ideal for offline critique/synthesis), whereas live InsightPro API or web lookups should use `self`.
 
 ### OpenAI Codex (`codex`)
 
-From a repo checkout (or add GitHub marketplace):
+From a repo checkout (or add the GitHub marketplace on branch `lchen`):
 
 ```bash
 codex plugin marketplace add .
+# Or directly from GitHub:
+# codex plugin marketplace add liuhanzuo/InsightPro-plugins --ref lchen
 codex plugin add insightpro@insightpro
 ```
 
@@ -52,10 +55,12 @@ codex exec --sandbox workspace-write -c sandbox_workspace_write.network_access=t
 
 ### Claude Code (`claude-code`)
 
-Inside a Claude Code session or shell:
+From the current `lchen` development branch checkout (once merged to the default branch, `claude plugin marketplace add liuhanzuo/InsightPro-plugins` works directly):
 
 ```bash
-claude plugin marketplace add liuhanzuo/InsightPro-plugins
+git clone -b lchen https://github.com/liuhanzuo/InsightPro-plugins.git
+cd InsightPro-plugins
+claude plugin marketplace add .
 claude plugin install insightpro@insightpro
 ```
 
@@ -79,7 +84,7 @@ https://raw.githubusercontent.com/liuhanzuo/InsightPro-plugins/lchen/.dsh/plugin
 dsh plugin --profile tui add ./plugins/dsh/insightpro
 ```
 
-Verify registration via `dsh --profile tui --dump-config`. The bundle registers a zero-dependency Cordis `SkillProvider` (`dsh-insightpro`) exposing the skill and resolved `cli_path` / `references_dir`.
+Verify registration via `dsh --profile tui --dump-config` (the same works with `--profile headless`). The bundle registers a zero-dependency Cordis `SkillProvider` (`dsh-insightpro`) exposing the skill and resolved `cli_path` / `references_dir`.
 
 ---
 
@@ -100,7 +105,7 @@ InsightPro adapts to how you invoke the host harness without taking over your se
 Running `insightpro_cli.py validate` evaluates three deterministic layers against `.insightpro/tasks/<task_id>/`:
 
 - **Layer 1 (Schema & Invariants)**: Validates Draft 2020-12 JSON Schemas (`core/schemas/*.schema.json`), `>= 3` distinct `previous_work` entries, `novelty_check` fields, and chronological `retain`/`revise`/`withdraw`/`selection` review invariants.
-- **Layer 2 (Evidence Integrity)**: Checks same-origin API responses and public HTTPS/redirect policies, recomputes SHA-256 digests on every referenced immutable snapshot, verifies cited InsightPro entry IDs (`-P...` / `-I...`) against verified task evidence, and classifies external `previous_work` as `captured`, `cited_only`, or `unverifiable`.
+- **Layer 2 (Evidence Integrity)**: Checks same-origin API responses and public HTTPS source policy (matching upstream `InsightPro/tools/web_search.py` without custom local DNS/IP/redirect blocking, so VPN/TUN and corporate proxies work out of the box), recomputes SHA-256 digests on every referenced immutable snapshot, verifies cited InsightPro entry IDs (`-P...` / `-I...`) against verified task evidence, and classifies external `previous_work` as `captured`, `cited_only`, or `unverifiable`.
 - **Layer 3 (Status Synthesis)**:
   - `verified`: 0 errors, `logging_enabled=true`, verified InsightPro problem + insight IDs, all prior works backed by captured snapshots, captured public web evidence + `novelty_check` web fields present, 0 retrieval failures, no waived requirements.
   - `partial`: Structurally valid, but some works are `cited_only`, web cross-checks were skipped/unlogged, `--allow-missing-entry-ids` was waived, or upstream retrieval errors occurred.
@@ -141,8 +146,7 @@ docs/
   COMPATIBILITY.md                 # Per-harness test matrix, versions, and honest boundaries
 tests/
   unit/                            # Fast isolated Core unit & contract tests
-  integration/                     # Hooks, build consistency, and 4-harness CLI / bridge tests
-  helpers/                         # Shared test helpers (DualProtocolBridge)
+  integration/                     # Hooks, build consistency, and 4-harness CLI / marketplace tests
 ```
 
 Sync plugins and test locally:
@@ -150,7 +154,9 @@ Sync plugins and test locally:
 ```bash
 python3 scripts/build.py
 python3 scripts/build.py --check
-INSIGHTPRO_LIVE=1 python3 -m unittest discover -s tests -v
+python3 -m unittest discover -s tests -v
+# Optional live API / public web E2E & remote marketplace validation:
+INSIGHTPRO_LIVE=1 INSIGHTPRO_VERIFY_REMOTE_MARKETPLACE=1 python3 -m unittest discover -s tests -v
 ```
 
-See [ARCHITECTURE.md](docs/ARCHITECTURE.md) and [COMPATIBILITY.md](docs/COMPATIBILITY.md) for full details. License: [MIT](LICENSE).
+See [ARCHITECTURE.md](https://github.com/liuhanzuo/InsightPro-plugins/blob/lchen/docs/ARCHITECTURE.md) and [COMPATIBILITY.md](https://github.com/liuhanzuo/InsightPro-plugins/blob/lchen/docs/COMPATIBILITY.md) for full details. License: [MIT](LICENSE).

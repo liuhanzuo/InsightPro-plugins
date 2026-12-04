@@ -22,11 +22,11 @@ and **zero** nested CLI orchestrators (`claude -p`, `codex exec`, etc.).
 
 | Capability | AGY | Codex | Claude Code | DSH |
 |---|---|---|---|---|
-| Direct Lookup without task creation | Verified live (`stats`, `HAS_TASKS=no`) | Verified live (`stats`, `HAS_TASKS=no`) | Verified via Codex-GPT bridge (`stats`, no task created) | Verified via Codex-GPT bridge (`stats`, no task created) |
-| Single-session ideation (`init-task` -> `export`) | Supported | Supported (requires network enabled in sandbox) | Supported | Supported |
-| Native delegation / multi-agent | `/swarm`, `/teamwork`, `/boost`, `invoke_subagent` | `spawn_agent` sharing session sandbox | `Agent` subagents / Agent Teams | `subagent`, `workflow`, Team mode (`team_task_*`) |
-| Shared-write shard isolation (`--access shared-write`) | `workspace: "inherit"` + shared `--task-dir` | Shared sandbox + `--actor` shards | Standard `Agent` / shared path | Shared workspace + `--actor` shards |
-| Read-only / isolated worker handoff (`--access return-only`) | Supported (e.g., `research` / read-only explorers) | Supported (read-only sandbox children) | Supported (restricted `isolation: worktree`) | Supported (restricted workers) |
+| Direct Lookup without task creation | Verified live (`stats`, `HAS_TASKS=no`) | Verified live (`stats`, `HAS_TASKS=no`) | Verified via local non-packaged test bridge (`stats`, no task created) | Verified live (`stats`, no task created) |
+| Single-session ideation (`init-task` -> `export`) | Verified live (`gemini-4-neon-xhigh`, `--mode strict_single`) | Verified live (`gpt-6.2-sol` `xhigh`, `network_access=true`) | Exercised end-to-end via local test bridge (awaiting live Anthropic run) | Verified live (`deepseek-flash` `max`, `--mode strict_single`) |
+| Native delegation / multi-agent | Verified live (`invoke_subagent`; also supports `/swarm`, `/teamwork`, `/boost`) | Verified live (`spawn_agent` sharing session sandbox) | Exercised end-to-end via local test bridge (`Agent` / `isolation: worktree`; Agent Teams) | Verified live (`subagent`, `subagent_fork`; also supports `workflow`, Team mode) |
+| Shared-write shard isolation (`--access shared-write`) | Verified live (`workspace: "inherit"` + shared `--task-dir`) | Verified live (shared sandbox + `--actor` shards) | Exercised via local bridge (`Agent` / shared path) | Verified live (shared workspace + `--actor` shards) |
+| Read-only / isolated worker handoff (`--access return-only`) | Verified live (`workspace: "branch"` via `self` for web/API; `research` for offline read-only critique) | Verified live (isolated `--actor` shards + `worker-brief --access return-only`) | Exercised via local bridge (`isolation: worktree`) | Verified live (`worker-brief --access return-only` + parent persistence) |
 | Automatic `PostToolUse` artifact check | Verified (`write_file` / `edit_file`) | N/A (explicit `validate`) | Verified (`Write` / `Edit`) | N/A (explicit `validate`) |
 
 ---
@@ -35,17 +35,22 @@ and **zero** nested CLI orchestrators (`claude -p`, `codex exec`, etc.).
 
 - **AGY**:
   ```bash
+  agy plugin install ./plugins/agy/insightpro
   agy plugin validate ./plugins/agy/insightpro --strict --json
   agy plugin validate ./.antigravity-plugin/dist/insightpro.zip --strict --json
   agy plugin validate ./.antigravity-plugin/marketplace.json --strict --json
   ```
-- **Codex** (in repo checkout or isolated `CODEX_HOME`):
+- **Codex** (in repo checkout or remote `lchen` branch):
   ```bash
   codex plugin marketplace add .
+  # Or directly from GitHub:
+  # codex plugin marketplace add liuhanzuo/InsightPro-plugins --ref lchen
   codex plugin add insightpro@insightpro
   ```
-- **Claude Code**:
+- **Claude Code** (from an `lchen` branch checkout; once merged to default branch, `liuhanzuo/InsightPro-plugins` works directly):
   ```bash
+  claude plugin marketplace add .
+  claude plugin install insightpro@insightpro
   claude plugin validate ./plugins/claude-code/insightpro
   claude plugin validate .
   claude --plugin-dir ./plugins/claude-code/insightpro
@@ -64,18 +69,16 @@ and **zero** nested CLI orchestrators (`claude -p`, `codex exec`, etc.).
 
 Verified on macOS (`darwin-arm64`) against built `plugins/` artifacts:
 
-1. **Deterministic Packaging & Security/Core Tests**: Offline unit tests covering Windows/POSIX locking portability, Draft 2020-12 schema validation, same-origin API + global-IP web redirect guards, per-observation sharded ledgers, version-bound certification, chronological review immutability, symlink-safe cleanup, and PostToolUse hook isolation (`unittest` suite + live API/OpenAlex E2E when `INSIGHTPRO_LIVE=1`).
+1. **Deterministic Packaging & Core Tests**: Offline unit tests covering Windows/POSIX locking portability, Draft 2020-12 schema validation, same-origin API redirects, public HTTPS source policy (aligned with `InsightPro/tools/web_search.py` for out-of-the-box VPN/TUN/proxy compatibility), `--no-log` strict disk isolation, per-observation sharded ledgers, version-bound certification, chronological review immutability, symlink-safe cleanup, and `PostToolUse` hook isolation (`python3 -m unittest discover -s tests -v`, plus live API/OpenAlex E2E on `test_knowledge.py` when `INSIGHTPRO_LIVE=1`).
 2. **Official CLI Validators & Lifecycle Checks**:
-   - `agy plugin validate ... --strict --json` (directory & `.antigravity-plugin/dist/insightpro.zip`): passed (0 errors, 0 warnings), plus remote archive checksum check via `.antigravity-plugin/marketplace.json`.
+   - `agy plugin validate ... --strict --json` (directory, `.antigravity-plugin/dist/insightpro.zip`, and remote `.antigravity-plugin/marketplace.json` archive checksum): passed (0 errors, 0 warnings).
    - `codex plugin marketplace add` / `plugin add` / `plugin list --json` / `plugin remove` (isolated `CODEX_HOME`): passed.
    - `claude plugin validate ./plugins/claude-code/insightpro` and `claude plugin validate .`: passed.
    - `dsh plugin --profile <name> add ...`, `dsh --profile <name> --dump-config`, Node ESM Cordis `SkillProvider` `apply`/`list`/`get`, and `@deepseek-ai/dsh-plugin-market-index` `parseMarketIndex` + `marketInstallTarget` on `.dsh/plugin-market-index.json`: passed.
-3. **End-to-End Agent Session Smoke Tests**:
-   - **AGY (`1.5.23`)**: Live `agy --model gemini-4-hydrogen-low` Direct Lookup (`stats` -> `856` domains) plus unrelated file edit under the live `PostToolUse` hook passed in an isolated workspace.
-   - **Codex (`0.172.0`)**: Live `codex exec` (`gpt-6.2-sol`, `sandbox workspace-write` with `network_access=true`) Direct Lookup (`stats` -> `856` domains) passed in an isolated workspace; multi-agent `spawn_agent` worker handoff (`worker-brief`) was exercised earlier in development prior to final Core hardening.
-   - **Claude Code (`2.1.335`) & DSH (`0.2.2-rc.5`)**: Because neither Anthropic API keys nor DeepSeek API keys are configured locally, end-to-end headless Direct Lookup tests (`INSIGHTPRO_SIM_HARNESS=1`) routed Anthropic Messages (`ANTHROPIC_BASE_URL`) and OpenAI Chat (`dsh-llm-pi-ai` `openai-completions`) through `tests/helpers/sim_codex_bridge.py` backed by local Codex GPT. Both CLIs discovered the `insightpro` skill, invoked `insightpro_cli.py stats`, and returned the live `856` domain count cleanly in isolated `HOME` / `DSH_HOME` environments.
+3. **End-to-End Single-Agent & Multi-Agent Ideation Matrix (`adaptive-compute-termination` domain)**:
+   - **AGY (`1.5.23`, `gemini-4-neon-xhigh`)**, **Codex (`0.172.0`, `gpt-6.2-sol` `xhigh`)**, and **DSH (`0.2.2-rc.5`, official DeepSeek `deepseek-flash` `max`)**: Executed real end-to-end single-agent (`--mode strict_single`) and harness-native multi-agent (`--mode native_research`: `worker-brief` in both `shared-write` and `return-only`, multi-actor shards, `v001.json` -> `critique` -> `revision_response` -> `v002.json` -> `selection` -> `validate` -> `export`). Note: the 4-CLI full E2E matrix ran prior to `fab5173` (which simplified `web.py` to align with `InsightPro/tools/web_search.py` and updated `build_worker_brief` `return-only` `--base`), followed after `fab5173` by the full offline test suite and live `INSIGHTPRO_LIVE=1` `test_knowledge.py` E2E verification.
+   - **Claude Code (`2.1.335`)**: Exercised headless through single-agent and multi-agent (`Agent` + `isolation: worktree`) flows via a non-packaged local test bridge backed by Codex `gpt-6.2-sol` (`xhigh`) in isolated `HOME` environments.
 
 **Explicit Limitations**:
-- Live Anthropic Claude and live DeepSeek model inference were **not** exercised locally; Claude Code and DSH end-to-end runs reflect simulated model decisions via `tests/helpers/sim_codex_bridge.py`.
-- Full multi-turn Ideation -> multi-agent Critique -> Revise -> Select workflows under real restricted child sandboxes (e.g., `/teamwork` read-only explorers or Claude `isolation: worktree`) have unit coverage for `worker-brief --access return-only` and parent persistence, while full multi-round live sessions on Claude Code and DSH await environments with live Anthropic/DeepSeek credentials.
+- Live Anthropic Claude model inference has **not** yet been exercised locally; Claude Code end-to-end runs reflect simulated model decisions through a non-packaged local test harness bridge (`lchen-local`), not official Anthropic servers.
 - Deterministic `validate` verifies structural schema and evidence bindings only and never certifies scientific novelty or correctness.

@@ -18,7 +18,7 @@ core/
     schema.py                      # Draft 2020-12 subset validator anchored on schemas/
     utils.py                       # Portable locking (fcntl/msvcrt), symlink-safe boundaries, secret redaction
     knowledge/client.py            # Read-only InsightPro v1 HTTP client + same-origin redirect enforcement
-    knowledge/web.py               # Public arXiv / OpenAlex / Crossref / DataCite + global-IP/hop checks
+    knowledge/web.py               # Public arXiv / OpenAlex / Crossref / DataCite (aligned with InsightPro web_search.py HTTPS + urllib.request.urlopen)
     evidence/ledger.py             # Actor-sharded JSONL logs, generation gating, content-addressed snapshots
     artifacts/store.py             # Task store (.insightpro/tasks/<id>/), immutable ideas/reviews, worker briefs
     validation/validator.py        # 3-layer validation, version-bound certification & chronological review commit
@@ -40,7 +40,7 @@ scripts/
 .antigravity-plugin/               # AGY marketplace catalog (marketplace.json) + deterministic archive (dist/insightpro.zip)
 .claude-plugin/marketplace.json    # Claude Code marketplace catalog
 .dsh/plugin-market-index.json      # DSH Format 1 plugin market index
-tests/                             # Organized into unit/, integration/, and helpers/
+tests/                             # Organized into unit/ and integration/
 ```
 
 ## 2. Task-Scoped State & Multi-Agent Concurrency
