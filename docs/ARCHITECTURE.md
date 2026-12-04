@@ -18,7 +18,7 @@ core/
     schema.py                      # Draft 2020-12 subset validator anchored on schemas/
     utils.py                       # Portable locking (fcntl/msvcrt), symlink-safe boundaries, secret redaction
     knowledge/client.py            # Read-only InsightPro v1 HTTP client + same-origin redirect enforcement
-    knowledge/web.py               # Public arXiv / OpenAlex / Crossref / DataCite (aligned with InsightPro web_search.py HTTPS + urllib.request.urlopen)
+    knowledge/web.py               # Public arXiv / OpenAlex / Crossref / DataCite / Semantic Scholar (aligned with InsightPro web_search.py HTTPS + urllib.request.urlopen)
     evidence/ledger.py             # Actor-sharded JSONL logs, generation gating, content-addressed snapshots
     artifacts/store.py             # Task store (.insightpro/tasks/<id>/), immutable ideas/reviews, worker briefs
     validation/validator.py        # 3-layer validation, version-bound certification & chronological review commit
@@ -83,9 +83,10 @@ decoupled from host CLI session IDs:
    and chronological `retain`/`revise`/`withdraw`/`selection` invariants.
 2. **Layer 2 (Evidence Integrity)**: Rejects symlinks/escapes, enforces actor-to-shard matching, verifies
    every ledger row's `sha256` against its immutable snapshot, verifies cited entry IDs against verified
-   snapshots (and hashed `full_context` receipts if present), checks identity agreement across
-   `paper_id`/`url`/`evidence_id` (excluding non-external `local_note` receipts), and verifies captured web
-   cross-check receipts.
+   snapshots (and hashed `full_context` receipts if present), checks canonical identity agreement and
+   Union-Find alias deduplication across normalized URLs/DOIs/arXiv IDs/`paper_id`/`evidence_id`
+   (excluding non-external `local_note` receipts), enforces `read_depth` truthfulness against snapshot
+   capabilities, and verifies captured web cross-check receipts.
 3. **Layer 3 (Status Synthesis)**:
    - `verified`: 0 errors, `logging_enabled=true`, verified InsightPro problem + insight IDs, all prior
      works backed by captured snapshots/cards, captured web evidence + `novelty_check` web fields present,

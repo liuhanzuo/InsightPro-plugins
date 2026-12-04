@@ -16,7 +16,9 @@ Every saved Idea Card requires all 8 core fields (non-empty) plus optional Core 
   InsightPro **insight** entry ID (`<domain>-I<nnnn>`) and source domain(s).
 - `previous_work`: list of **at least 3** works, each containing:
   `title`, `url`, `read_depth`, `source_location`, `overlap`, `difference` (plus optional `paper_id`,
-  `evidence_id`). Never claim `full_text` if only an abstract or InsightPro structured card was read.
+  `evidence_id`). Never claim `full_text` (including `full_text_excerpt`) if only an abstract,
+  InsightPro structured card, or truncated `web-fetch` slice was read—use `excerpt`, `partial_text`,
+  `abstract`, `metadata`, or `structured_card` instead.
 - `novelty_check`: object with `search_queries`, `closest_work`, `already_done_test`,
   `remaining_contribution`, `unresolved_risks` (and recommended web cross-check fields `final_search`,
   `closest_outside_library`, `library_web_crosscheck`).

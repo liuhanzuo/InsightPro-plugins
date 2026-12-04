@@ -3,7 +3,7 @@
   "schema_version": "1.0.0",
   "adapter": "claude-code",
   "adapter_version": "0.3.0",
-  "source_tree_sha256": "5fb1860eef9f35b57b2be10f7a84dc0bb165f97c8643353c19eddd5bf04ed5c2",
+  "source_tree_sha256": "575838c7f7e0b2d2335188d60449e75992c2ca2fc155ae69a1a647a30046fb76",
   "files": {
     ".claude-plugin/plugin.json": "52a71e6a08e6aa354d59caf52fa26ae58d4caeb2a214706b9b1aa6407e11a72a",
     "LICENSE": "065d8cdd099d0d069cceafcfbee435d9b9e67cf9e7e072e4dd7b66b1aa17386f",
@@ -12,7 +12,7 @@
     "skills/insightpro/SKILL.md": "6913791bc02d1b5ff0150bfb95ae35b94428d8f99f5fd447771e993f30adfa96",
     "skills/insightpro/references/blueprint.md": "b53333d72edcc8656d6942af045dbe802ab20bba89a6c2d02b13f27c03c75c7b",
     "skills/insightpro/references/collaboration.md": "5bc2cf196a3d846d17767f8440245c470ad1dac1f3c01ec22a27ac072f8547ef",
-    "skills/insightpro/references/deliverables.md": "793fa0bcefb3348b7dea1d3dd1ee1364017999d47c7fe2256af82b95de7b7efb",
+    "skills/insightpro/references/deliverables.md": "e24c52320c0203449ae9a5dae2d9245ff2d6ccc3789a8bbecf06b824fb3438dd",
     "skills/insightpro/references/ideation.md": "6bf30a6bb133a1d5b2cb849a87c21edf33e9afffda59a2a7c510dff82b2cd231",
     "skills/insightpro/references/knowledge-api.md": "d9140ab1bc4ae7227c1829ce14b4db152c0441bcb07bb1618903a66a70024dfe",
     "skills/insightpro/references/novelty-crosscheck.md": "6efa5e100ef1afd664c7ffa4c7bfe06f04c647f0cff99d6dfa3ddcbb70558a94",

@@ -3,7 +3,7 @@
   "schema_version": "1.0.0",
   "adapter": "agy",
   "adapter_version": "0.3.0",
-  "source_tree_sha256": "ac312cf7c404ae9316baf6ee72c90d647eae230999aa7558a85e1305c474b090",
+  "source_tree_sha256": "a59255c7623b898871972592d2baf96285b02ff2a5d99ec144a57008eafc0e3b",
   "files": {
     "LICENSE": "065d8cdd099d0d069cceafcfbee435d9b9e67cf9e7e072e4dd7b66b1aa17386f",
     "hooks/validate_artifact.py": "04103b69d7c81c73c46aa613dcc93b3e82a3b1fe7516e2b4c4aa5c542c89f1c9",
@@ -13,7 +13,7 @@
     "skills/insightpro/SKILL.md": "7d052e96408f82813de0cac59e7a508ca2864aa5a863bf97be5ad2b700f8dc50",
     "skills/insightpro/references/blueprint.md": "b53333d72edcc8656d6942af045dbe802ab20bba89a6c2d02b13f27c03c75c7b",
     "skills/insightpro/references/collaboration.md": "5bc2cf196a3d846d17767f8440245c470ad1dac1f3c01ec22a27ac072f8547ef",
-    "skills/insightpro/references/deliverables.md": "793fa0bcefb3348b7dea1d3dd1ee1364017999d47c7fe2256af82b95de7b7efb",
+    "skills/insightpro/references/deliverables.md": "e24c52320c0203449ae9a5dae2d9245ff2d6ccc3789a8bbecf06b824fb3438dd",
     "skills/insightpro/references/ideation.md": "6bf30a6bb133a1d5b2cb849a87c21edf33e9afffda59a2a7c510dff82b2cd231",
     "skills/insightpro/references/knowledge-api.md": "d9140ab1bc4ae7227c1829ce14b4db152c0441bcb07bb1618903a66a70024dfe",
     "skills/insightpro/references/novelty-crosscheck.md": "6efa5e100ef1afd664c7ffa4c7bfe06f04c647f0cff99d6dfa3ddcbb70558a94",

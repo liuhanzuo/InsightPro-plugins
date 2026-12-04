@@ -18,7 +18,7 @@ This report documents automated verification, marketplace/package validation, an
   - **Antigravity (`agy`)**: `1.5.23` — `gemini-4-neon-xhigh` (standard single/multi), `gemini-pro-orchestrator-neon` (Orchestrator `Plan` `gemini-4-neon-xhigh` → `Execute` `gemini-4-hydrogen-xhigh`)
   - **OpenAI Codex (`codex`)**: `codex-cli 0.172.0` — `gpt-6.2-sol` (`model_reasoning_effort="xhigh"` and `"ultra"`)
   - **DeepSeek Harness (`dsh`)**: `0.2.2-rc.5` — official DeepSeek `deepseek-flash` (`max`)
-  - **Claude Code (`claude-code`)**: `2.1.335` — official plugin/marketplace validation + `PostToolUse` hook tests (live Anthropic server inference has not yet been run locally; see Section 5)
+  - **Claude Code (`claude-code`)**: `2.1.335` — official plugin/marketplace validation + `PostToolUse` hook tests (live Anthropic server inference has not yet been run locally; see Section 6)
 
 ---
 
