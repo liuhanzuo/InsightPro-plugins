@@ -78,6 +78,7 @@
       "properties": {
         "task_id": { "type": "string" },
         "actor": { "type": "string" },
+        "origin_actor": { "type": "string" },
         "parent_version": { "type": ["integer", "null"] },
         "saved_at": { "type": "string" },
         "core_version": { "type": "string" },

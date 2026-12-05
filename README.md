@@ -1,6 +1,6 @@
 # InsightPro Native Plugins
 
-**Harness-agnostic Core · Harness-native Execution** (`v0.3.0`)
+**Harness-agnostic Core · Harness-native Execution** (`v0.4.0`)
 
 `InsightPro-plugins` provides one shared scientific **Core** (Python 3.9+ standard library only, zero third-party dependencies, no nested agent orchestrators) packaged with thin host-native **Adapters** for:
 
@@ -15,7 +15,7 @@ It connects your active coding/research session to the public read-only [Insight
 
 ## Install & Quickstart
 
-Repository: `https://github.com/liuhanzuo/InsightPro-plugins` (default branch `main`, `v0.3.0`).
+Repository: `https://github.com/liuhanzuo/InsightPro-plugins` (default branch `main`, `v0.4.0`).
 
 ### Antigravity (`agy`)
 
@@ -125,7 +125,7 @@ Running `insightpro_cli.py validate` evaluates three deterministic layers agains
 
 ```text
 core/
-  VERSION                          # Canonical Core & adapter version (0.3.0)
+  VERSION                          # Canonical Core & adapter version (0.4.0)
   metadata.json                    # Single source of truth for discovery metadata
   schemas/                         # Draft 2020-12 JSON Schemas
   insightpro_core/                 # Python 3.9+ stdlib Core (client, web, ledger, store, schema, validator, cli, hooks, __main__)

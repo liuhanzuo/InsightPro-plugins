@@ -13,7 +13,14 @@ if str(CORE) not in sys.path:
 
 from insightpro_core.artifacts.store import TaskStore  # noqa: E402
 from insightpro_core.evidence.ledger import EvidenceLedger  # noqa: E402
-from insightpro_core.validation.validator import submit_review, validate_idea, validate_review, validate_task  # noqa: E402
+from insightpro_core.validation.validator import (  # noqa: E402
+    submit_review,
+    titles_match,
+    validate_blueprint,
+    validate_idea,
+    validate_review,
+    validate_task,
+)
 
 
 def _make_card(problem_id='dom-P0001', insight_id='dom-I0001', works=None, include_web=True):
@@ -103,7 +110,7 @@ class ValidationTests(unittest.TestCase):
             self.ledger.register_evidence(
                 source_type='paper',
                 title='Prior Work 3',
-                url='https://arxiv.org/abs/2601.00003',
+                url='https://arxiv.org/html/2601.00003',
                 content={'text': 'Captured excerpt'},
                 verification_level='captured',
             )
@@ -381,14 +388,14 @@ class ValidationTests(unittest.TestCase):
         p_rec = self.ledger.register_evidence(
             source_type='paper',
             title='Versionless arXiv Paper',
-            url='https://arxiv.org/abs/2611.22778',
+            url='https://arxiv.org/html/2611.22778',
             content={'text': 'Full paper excerpt'},
             verification_level='captured',
         )
         p_rec_v1 = self.ledger.register_evidence(
             source_type='paper',
             title='Legacy v1 Paper',
-            url='https://arxiv.org/abs/math/0601001v1',
+            url='https://arxiv.org/html/math/0601001v1',
             content={'text': 'Legacy v1 full text'},
             verification_level='captured',
         )
@@ -508,7 +515,7 @@ class ValidationTests(unittest.TestCase):
         for w0, w1, label in (
             (
                 {
-                    'title': 'API Paper 101',
+                    'title': 'Prior Work 1',
                     'paper_id': 101,
                     'url': 'https://insightpro-api.einsia.ai/api/v1/papers/101',
                     'read_depth': 'structured_card',
@@ -901,6 +908,7 @@ class ValidationTests(unittest.TestCase):
 
         # 1. Crossref row WITHOUT abstract rejects 'abstract' (EVIDENCE_WORK_MISMATCH) and passes with 'metadata'
         good_meta_card = _make_card()
+        good_meta_card['previous_work'][0]['title'] = 'Full API Card'
         good_meta_card['previous_work'][1] = {
             'title': 'Meta Only Paper',
             'paper_id': 102,
@@ -970,7 +978,7 @@ class ValidationTests(unittest.TestCase):
         # 4. API paper_id=101 (arxiv=2611.22778) + search DOI row carrying contradicting arXiv fails
         contra = json.loads(json.dumps(good_meta_card))
         contra['previous_work'][0] = {
-            'title': 'Conflicting DOI+paper_id',
+            'title': 'Full API Card',
             'paper_id': 101,
             'url': 'https://doi.org/10.5555/conflict-row',
             'read_depth': 'abstract',
@@ -995,6 +1003,774 @@ class ValidationTests(unittest.TestCase):
             rep_mal = validate_idea(self.tdir, mal_card)
             self.assertTrue(rep_mal['ok'], rep_mal)
             self.assertEqual(rep_mal['verification_status'], 'partial')
+
+    def test_paper_id_title_consistency_and_min_fetched_works(self):
+        self._seed_entries_and_papers(include_papers=False)
+        self.ledger.record_api_response(
+            method='POST',
+            url='https://insightpro-api.einsia.ai/api/v1/papers/batch',
+            status=200,
+            raw_bytes=json.dumps(
+                {
+                    'ok': True,
+                    'data': {
+                        'papers': [
+                            {'paper_id': 101, 'title': 'Exact Control of Gradient Flow', 'source_card_available': False},
+                            {'paper_id': 102, 'title': 'Sparse Spectral Bounds', 'source_card_available': False},
+                        ]
+                    },
+                }
+            ).encode('utf-8'),
+        )
+        arxiv_rec = self.ledger.register_evidence(
+            source_type='arxiv',
+            title='arXiv index search',
+            url='https://export.arxiv.org/api/query?search_query=all%3Agradient',
+            content={
+                'papers': [
+                    {
+                        'title': 'Convergence on Rough Landscapes',
+                        'url': 'https://arxiv.org/abs/2603.00123',
+                        'abstract': 'Shows convergence rate.',
+                    }
+                ]
+            },
+            verification_level='captured',
+        )
+
+        # Small-caps spacing & punctuation variants tolerated by titles_match
+        self.assertTrue(titles_match('Exact Control of Gradient Flow', 'ExactControlofGradientFlow'))
+        self.assertTrue(titles_match('Exact Control: Gradient-Flow!', 'Exact Control Gradient Flow'))
+        self.assertFalse(titles_match('Exact Control of Gradient Flow', 'Completely Unrelated Method'))
+
+        # Wrong title on captured paper_id -> L2 INCONSISTENT_WORK_IDENTITY
+        mismatch_card = _make_card()
+        mismatch_card['previous_work'][0] = {
+            'title': 'Fabricated Unrelated Title',
+            'paper_id': 101,
+            'url': 'https://insightpro-api.einsia.ai/api/v1/papers/101',
+            'read_depth': 'metadata',
+            'source_location': 'metadata',
+            'overlap': 'o',
+            'difference': 'd',
+        }
+        mismatch_card['previous_work'][1]['title'] = 'Sparse Spectral Bounds'
+        mismatch_card['previous_work'][1]['read_depth'] = 'metadata'
+        mismatch_card['previous_work'][2] = {
+            'title': 'Convergence on Rough Landscapes',
+            'url': 'https://arxiv.org/abs/2603.00123',
+            'evidence_id': arxiv_rec['evidence_id'],
+            'read_depth': 'abstract',
+            'source_location': 'abstract',
+            'overlap': 'o',
+            'difference': 'd',
+        }
+        rep_mis = validate_idea(self.tdir, mismatch_card)
+        self.assertFalse(rep_mis['ok'])
+        self.assertIn('INCONSISTENT_WORK_IDENTITY', {e['code'] for e in rep_mis['errors']})
+
+        # Align title (with small-caps spacing) -> 3 index-only works trigger INDEX_ONLY_PREVIOUS_WORK warning and cap at partial
+        index_only_card = json.loads(json.dumps(mismatch_card))
+        index_only_card['previous_work'][0]['title'] = 'Exact Control   of Gradient Flow'
+        rep_idx = validate_idea(self.tdir, index_only_card, require_web_crosscheck=True)
+        self.assertTrue(rep_idx['ok'], rep_idx)
+        self.assertEqual(rep_idx['verification_status'], 'partial')
+        self.assertIn('INDEX_ONLY_PREVIOUS_WORK', {w['code'] for w in rep_idx['warnings']})
+        self.assertEqual(rep_idx['evidence_summary']['index_only_previous_work'], 3)
+        self.assertEqual(rep_idx['evidence_summary']['fetched_previous_work'], 0)
+
+        # Enforcing --min-fetched-works=1 rejects index-only card with INSUFFICIENT_FETCHED_WORKS
+        rep_min = validate_idea(self.tdir, index_only_card, require_web_crosscheck=True, min_fetched_works=1)
+        self.assertFalse(rep_min['ok'])
+        self.assertIn('INSUFFICIENT_FETCHED_WORKS', {e['code'] for e in rep_min['errors']})
+
+        # Capturing one direct fetch satisfies min_fetched_works=1 cleanly
+        self.ledger.register_evidence(
+            source_type='paper',
+            title='Convergence on Rough Landscapes',
+            url='https://arxiv.org/html/2603.00123',
+            content={'truncated': False, 'excerpt_text': 'Section 3 Method'},
+            verification_level='captured',
+        )
+        index_only_card['previous_work'][2].pop('evidence_id', None)
+        index_only_card['previous_work'][2]['url'] = 'https://arxiv.org/html/2603.00123'
+        index_only_card['previous_work'][2]['read_depth'] = 'excerpt'
+        index_only_card['previous_work'][2]['source_location'] = 'Section 3'
+        rep_fetched = validate_idea(self.tdir, index_only_card, require_web_crosscheck=True, min_fetched_works=1)
+        self.assertTrue(rep_fetched['ok'], rep_fetched)
+        self.assertEqual(rep_fetched['verification_status'], 'verified')
+        self.assertEqual(rep_fetched['evidence_summary']['fetched_previous_work'], 1)
+        self.assertEqual(rep_fetched['evidence_summary']['index_only_previous_work'], 2)
+
+    def test_collaborative_review_ownership_and_selector_independence(self):
+        multi_dir, _ = self.store.init_task(question='Multi review invariants', mode='native_multi', primary_domain='dom')
+        m_ledger = EvidenceLedger.for_task(multi_dir, actor='a1')
+        m_ledger.record_api_response(
+            method='GET',
+            url='https://insightpro-api.einsia.ai/api/v1/domains/dom/overview',
+            status=200,
+            raw_bytes=json.dumps(
+                {
+                    'ok': True,
+                    'data': {
+                        'insights': [{'id': 'dom-I0001', 'kind': 'insight', 'unit': 'dom'}],
+                        'problems': [{'id': 'dom-P0001', 'kind': 'problem', 'unit': 'dom'}],
+                    },
+                }
+            ).encode('utf-8'),
+        )
+        m_ledger.record_api_response(
+            method='POST',
+            url='https://insightpro-api.einsia.ai/api/v1/papers/batch',
+            status=200,
+            raw_bytes=json.dumps(
+                {
+                    'ok': True,
+                    'data': {
+                        'papers': [
+                            {'paper_id': 101, 'title': 'Prior Work 1'},
+                            {'paper_id': 102, 'title': 'Prior Work 2'},
+                            {'paper_id': 103, 'title': 'Prior Work 3'},
+                        ]
+                    },
+                }
+            ).encode('utf-8'),
+        )
+        m_ledger.register_evidence(
+            source_type='web',
+            title='OpenAlex frontier search',
+            url='https://api.openalex.org/works?search=dom',
+            content={'papers': []},
+            verification_level='captured',
+        )
+        card1 = _make_card()
+        card2 = dict(_make_card(), title='Second Independent Proposal')
+        self.store.save_idea(multi_dir, card1, idea_id='m-idea-1', actor='a1')
+        self.store.save_idea(multi_dir, card2, idea_id='m-idea-2', actor='a2')
+
+        # 1. Wrong target_actor & self-critique both rejected cleanly in native_multi
+        bad_crit = validate_review(
+            multi_dir,
+            {
+                'kind': 'critique',
+                'actor': 'a1',
+                'notes': [
+                    {'target_actor': 'a2', 'idea_ids': ['m-idea-1'], 'assessment': 'Wrong target + self', 'suggestion': 'Fix'},
+                ],
+            },
+        )
+        self.assertFalse(bad_crit['ok'])
+        bad_codes = {e['code'] for e in bad_crit['errors']}
+        self.assertIn('CRITIQUE_TARGET_MISMATCH', bad_codes)
+        self.assertIn('SELF_CRITIQUE', bad_codes)
+
+        # 2. Revision on another author's card rejected cleanly in native_multi
+        bad_rev = validate_review(
+            multi_dir,
+            {
+                'kind': 'revision_response',
+                'actor': 'a1',
+                'decisions': [{'idea_id': 'm-idea-2', 'action': 'retain', 'reason': 'Not mine', 'idea': card2}],
+            },
+        )
+        self.assertFalse(bad_rev['ok'])
+        self.assertIn('DECISION_ACTOR_MISMATCH', {e['code'] for e in bad_rev['errors']})
+
+        # 3. Author acting as selector rejected in native_multi
+        bad_sel = validate_review(
+            multi_dir,
+            {
+                'kind': 'selection',
+                'actor': 'a2',
+                'selected': [{'rank': 1, 'idea_id': 'm-idea-1', 'reason': 'Self-interested selector'}],
+            },
+        )
+        self.assertFalse(bad_sel['ok'])
+        self.assertIn('SELECTOR_NOT_INDEPENDENT', {e['code'] for e in bad_sel['errors']})
+
+        # 4. In solo native_research mode, self-selection & cross-actor notes degrade to warning (partial) rather than hard fail
+        self._seed_entries_and_papers(include_papers=True)
+        solo_card = _make_card()
+        solo_card['previous_work'][2] = {
+            'title': 'Prior Work 3',
+            'url': 'https://arxiv.org/abs/2601.00003',
+            'read_depth': 'excerpt',
+            'source_location': 'Abstract',
+            'overlap': 'o',
+            'difference': 'd',
+        }
+        self.store.save_idea(self.tdir, solo_card, idea_id='solo-1', actor='main')
+        solo_sel = validate_review(
+            self.tdir,
+            {'kind': 'selection', 'actor': 'main', 'selected': [{'rank': 1, 'idea_id': 'solo-1', 'reason': 'Solo'}]},
+        )
+        self.assertTrue(solo_sel['ok'])
+        self.assertEqual(solo_sel['verification_status'], 'partial')
+        self.assertIn('SELECTOR_NOT_INDEPENDENT', {w['code'] for w in solo_sel['warnings']})
+
+        # 5. Valid peer critique + own revision + independent selector in native_multi passes
+        _, _, ok_crit = submit_review(
+            multi_dir,
+            {
+                'kind': 'critique',
+                'actor': 'a1',
+                'notes': [{'target_actor': 'a2', 'idea_ids': ['m-idea-2'], 'assessment': 'Clear mechanism', 'suggestion': 'Keep'}],
+            },
+        )
+        self.assertTrue(ok_crit['ok'], ok_crit)
+        _, _, ok_sel = submit_review(
+            multi_dir,
+            {
+                'kind': 'selection',
+                'actor': 'selector-1',
+                'selected': [
+                    {'rank': 1, 'idea_id': 'm-idea-1', 'reason': 'Highest novelty and cleanest formulation'},
+                    {'rank': 2, 'idea_id': 'm-idea-2', 'reason': 'Strong backup'},
+                ],
+            },
+        )
+        self.assertTrue(ok_sel['ok'], ok_sel)
+        self.assertEqual(ok_sel['verification_status'], 'verified')
+
+    def _make_blueprint(self, source_idea_id='bp-src', source_version=1, sources=None, status='preserved'):
+        prose = ' '.join(['Detailed technical derivation with explicit assumptions, update equations, and downstream consumer guarantees.'] * 2)
+        return {
+            'title': 'Research Blueprint: Calibrated Halting Rule',
+            'source_idea_id': source_idea_id,
+            'source_version': source_version,
+            'sections': [{'number': i, 'heading': f'Section {i}', 'content': f'Section {i}: {prose}'} for i in range(1, 10)],
+            'sources': sources
+            or [
+                {
+                    'path': f'ideas/{source_idea_id}/v{source_version:03d}.json',
+                    'reading_depth': 'structured_card',
+                    'used_for': 'Frozen source card provenance',
+                }
+            ],
+            'writer_additions': ['Writing-stage formalization of stopping bound in Section 4'],
+            'unresolved': ['Finite-sample threshold sensitivity under distribution shift'],
+            'core_mechanism_status': status,
+        }
+
+    def test_research_blueprint_lifecycle_validation_and_export(self):
+        import subprocess
+        self._seed_entries_and_papers(include_papers=True)
+        card = _make_card()
+        card['previous_work'][2] = {
+            'title': 'Prior Work 3',
+            'url': 'https://arxiv.org/html/2601.00003',
+            'read_depth': 'excerpt',
+            'source_location': 'Section 2',
+            'overlap': 'Related framing',
+            'difference': 'Novel bound',
+        }
+        _, saved_card = self.store.save_idea(self.tdir, card, idea_id='bp-src')
+        rep_card = validate_idea(self.tdir, 'bp-src', require_web_crosscheck=True)
+        self.assertEqual(rep_card['verification_status'], 'verified')
+
+        from insightpro_core.evidence.ledger import extract_verified_evidence
+        ev = extract_verified_evidence(self.tdir)
+        paper_ev_id = next(eid for eid, rec in ev['verified_records_by_id'].items() if rec['source_type'] == 'paper')
+        batch_ev_id = next(eid for eid, rec in ev['verified_records_by_id'].items() if 'papers/batch' in str(rec.get('url')))
+
+        bp = self._make_blueprint(
+            source_idea_id='bp-src',
+            source_version=1,
+            sources=[
+                {'path': 'ideas/bp-src/v001.json', 'reading_depth': 'structured_card', 'used_for': 'Original claim & mechanism'},
+                {'evidence_id': paper_ev_id, 'reading_depth': 'abstract', 'used_for': 'Exact baseline assumptions'},
+            ],
+        )
+        bp_file = self.root / 'bp.json'
+        bp_file.write_text(json.dumps(bp), encoding='utf-8')
+        cli = ROOT / 'core' / 'insightpro_cli.py'
+
+        # 1. CLI save-blueprint creates v001 verified + updates task-status
+        p_save = subprocess.run(
+            [
+                sys.executable,
+                str(cli),
+                '--task-dir',
+                str(self.tdir),
+                '--actor',
+                'writer-1',
+                'save-blueprint',
+                '--file',
+                str(bp_file),
+                '--blueprint-id',
+                'bp-main',
+            ],
+            capture_output=True,
+            text=True,
+            timeout=30,
+        )
+        self.assertEqual(p_save.returncode, 0, p_save.stderr + p_save.stdout)
+        save_res = json.loads(p_save.stdout)
+        self.assertTrue(save_res['ok'])
+        self.assertEqual(save_res['validation']['verification_status'], 'verified')
+
+        p_stat = subprocess.run(
+            [sys.executable, str(cli), '--task-dir', str(self.tdir), 'task-status', '--json'],
+            capture_output=True,
+            text=True,
+            timeout=30,
+        )
+        self.assertEqual(p_stat.returncode, 0)
+        stat_data = json.loads(p_stat.stdout)
+        self.assertEqual(len(stat_data['blueprints']), 1)
+        self.assertEqual(stat_data['blueprints'][0]['verification_status'], 'verified')
+
+        # 2. Monotonic save_blueprint v002 with parent_version=1
+        bp_v2 = dict(bp, title='Research Blueprint v2')
+        _, saved_v2 = self.store.save_blueprint(self.tdir, bp_v2, blueprint_id='bp-main', parent_version=1, actor='writer-1')
+        self.assertEqual(saved_v2['version'], 2)
+        self.assertEqual(validate_blueprint(self.tdir, 'bp-main', version=2)['verification_status'], 'verified')
+
+        # 3. L1 failure cases: missing/short section, bad status, unredacted secret
+        bad_sec = dict(bp)
+        bad_sec['sections'] = bad_sec['sections'][:8]
+        self.assertFalse(validate_blueprint(self.tdir, bad_sec)['ok'])
+
+        short_sec = json.loads(json.dumps(bp))
+        short_sec['sections'][0]['content'] = 'Too short'
+        self.assertIn('INCOMPLETE_BLUEPRINT_SECTION', {e['code'] for e in validate_blueprint(self.tdir, short_sec)['errors']})
+
+        secret_bp = json.loads(json.dumps(bp))
+        secret_bp['unresolved'] = ['leaked key sk-abcdefghijklmnopqrstuvwxyz']
+        self.assertIn('UNREDACTED_SECRET', {e['code'] for e in validate_blueprint(self.tdir, secret_bp)['errors']})
+
+        # 4. L2 security & integrity failures: path traversal, symlink escape, source hash mismatch, overclaimed full_text, withdrawn card
+        trav_bp = json.loads(json.dumps(bp))
+        trav_bp['sources'].append({'path': '../../etc/passwd', 'reading_depth': 'metadata', 'used_for': 'escape'})
+        self.assertIn('INVALID_SOURCE_PATH', {e['code'] for e in validate_blueprint(self.tdir, trav_bp)['errors']})
+
+        outside = self.root / 'outside_note.txt'
+        outside.write_text('secret', encoding='utf-8')
+        sym_path = self.tdir / 'evidence' / 'sym_source.txt'
+        sym_path.symlink_to(outside)
+        sym_bp = json.loads(json.dumps(bp))
+        sym_bp['sources'] = [{'path': 'evidence/sym_source.txt', 'reading_depth': 'excerpt', 'used_for': 'symlink'}]
+        self.assertIn('INVALID_SOURCE_PATH', {e['code'] for e in validate_blueprint(self.tdir, sym_bp)['errors']})
+        sym_path.unlink()
+
+        bad_sha_bp = json.loads(json.dumps(bp))
+        bad_sha_bp['source_content_sha256'] = '0' * 64
+        self.assertIn('SOURCE_CARD_HASH_MISMATCH', {e['code'] for e in validate_blueprint(self.tdir, bad_sha_bp)['errors']})
+
+        overclaim_bp = json.loads(json.dumps(bp))
+        overclaim_bp['sources'] = [{'evidence_id': batch_ev_id, 'reading_depth': 'full_text', 'used_for': 'overclaim'}]
+        self.assertIn('EVIDENCE_DEPTH_MISMATCH', {e['code'] for e in validate_blueprint(self.tdir, overclaim_bp)['errors']})
+
+        # 5. needs_revision caps at partial cleanly
+        rev_bp = json.loads(json.dumps(bp))
+        rev_bp['core_mechanism_status'] = 'needs_revision'
+        rep_nr = validate_blueprint(self.tdir, rev_bp)
+        self.assertTrue(rep_nr['ok'])
+        self.assertEqual(rep_nr['verification_status'], 'partial')
+        self.assertIn('BLUEPRINT_NEEDS_REVISION', {w['code'] for w in rep_nr['warnings']})
+
+        # 6. validate_task & export render outputs/blueprints/bp-main/* + SUMMARY.md
+        task_rep = validate_task(self.tdir, require_web_crosscheck=True)
+        self.assertTrue(task_rep['ok'], task_rep)
+        self.assertEqual(task_rep['blueprints']['bp-main']['verification_status'], 'verified')
+
+        exp = self.store.export_outputs(self.tdir)
+        self.assertEqual(exp['blueprint_count'], 1)
+        bp_files = exp['blueprints']['bp-main']
+        for name in ('RESEARCH_BLUEPRINT.json', 'RESEARCH_BLUEPRINT.md', 'IDEA_CARD.json', 'research_record.json'):
+            self.assertTrue(Path(bp_files[name]).is_file(), name)
+        bp_md = Path(bp_files['RESEARCH_BLUEPRINT.md']).read_text(encoding='utf-8')
+        self.assertIn('## 4. Full elaboration of the method', bp_md)
+        self.assertIn('## 9. Additions relative to the original card', bp_md)
+        rec_json = json.loads(Path(bp_files['research_record.json']).read_text(encoding='utf-8'))
+        self.assertEqual(rec_json['source_idea_id'], 'bp-src')
+        self.assertEqual(rec_json['source_version'], 1)
+        self.assertIn('bp-main', Path(exp['files']['SUMMARY.md']).read_text(encoding='utf-8'))
+
+        # 7. Withdrawing source card causes L2 SOURCE_CARD_WITHDRAWN on validate_blueprint
+        submit_review(
+            self.tdir,
+            {
+                'kind': 'revision_response',
+                'actor': 'main',
+                'decisions': [{'idea_id': 'bp-src', 'action': 'withdraw', 'reason': 'Replaced', 'idea': card}],
+            },
+        )
+        rep_wd = validate_blueprint(self.tdir, 'bp-main')
+        self.assertFalse(rep_wd['ok'])
+        self.assertIn('SOURCE_CARD_WITHDRAWN', {e['code'] for e in rep_wd['errors']})
+
+        # 8. clean_task(evidence_only=True) clears blueprint exports/receipts & downgrades to unverified
+        self.store.clean_task(self.tdir, evidence_only=True)
+        self.assertFalse((self.tdir / 'outputs' / 'blueprints').exists())
+        self.assertFalse((self.tdir / 'validation' / 'blueprints').exists())
+        self.assertEqual(self.store.load_blueprint(self.tdir, 'bp-main')['verification_status'], 'unverified')
+
+    def test_audit_blueprint_depth_binding_and_lifecycle_regressions(self):
+        import subprocess
+        cli = ROOT / 'core' / 'insightpro_cli.py'
+        self._seed_entries_and_papers(include_papers=True)
+
+        # Seed domain overview + meta-only batch + full_context receipt with missing file
+        meta_batch = self.ledger.record_api_response(
+            method='POST',
+            url='https://insightpro-api.einsia.ai/api/v1/papers/batch',
+            status=200,
+            raw_bytes=json.dumps(
+                {'ok': True, 'data': {'papers': [{'paper_id': 201, 'title': 'M1', 'source_card_available': False}]}}
+            ).encode('utf-8'),
+        )
+        dom_ev_id = next(
+            eid
+            for eid, rec in __import__('insightpro_core.evidence.ledger', fromlist=['extract_verified_evidence']).extract_verified_evidence(self.tdir)['verified_records_by_id'].items()
+            if 'domains/dom/overview' in str(rec.get('url'))
+        )
+
+        card = _make_card()
+        card['previous_work'][2] = {
+            'title': 'Prior Work 3',
+            'url': 'https://arxiv.org/html/2601.00003',
+            'read_depth': 'excerpt',
+            'source_location': 'Section 2',
+            'overlap': 'Related framing',
+            'difference': 'Novel bound',
+        }
+        _, saved_src = self.store.save_idea(self.tdir, card, idea_id='bp-src')
+        src_sha = saved_src['content_sha256']
+        self.assertEqual(validate_idea(self.tdir, 'bp-src', require_web_crosscheck=True)['verification_status'], 'verified')
+
+        # 1. Non-artifact task-local Markdown file cannot claim full_text and cannot verify blueprint as path-only source (A-P1-1a)
+        notes_dir = self.tdir / 'notes'
+        notes_dir.mkdir(parents=True)
+        (notes_dir / 'scratch.md').write_text('# Local unverified note\n', encoding='utf-8')
+        bad_note_bp = self._make_blueprint(
+            source_idea_id='bp-src',
+            source_version=1,
+            sources=[{'path': 'notes/scratch.md', 'reading_depth': 'full_text', 'used_for': 'fake depth'}],
+        )
+        bad_note_bp['source_content_sha256'] = src_sha
+        self.assertIn('EVIDENCE_DEPTH_MISMATCH', {e['code'] for e in validate_blueprint(self.tdir, bad_note_bp)['errors']})
+
+        abs_note_bp = dict(bad_note_bp)
+        abs_note_bp['sources'] = [{'path': 'notes/scratch.md', 'reading_depth': 'abstract', 'used_for': 'note'}]
+        rep_abs_note = validate_blueprint(self.tdir, abs_note_bp)
+        self.assertTrue(rep_abs_note['ok'])
+        self.assertEqual(rep_abs_note['verification_status'], 'partial')
+        self.assertIn('UNVERIFIED_BLUEPRINT_SOURCES', {w['code'] for w in rep_abs_note['warnings']})
+
+        # Overclaimed depth on real artifact file & API domain/meta batch without selector rejected (A-P1-1b)
+        over_art = dict(bad_note_bp)
+        over_art['sources'] = [{'path': 'ideas/bp-src/v001.json', 'reading_depth': 'full_text', 'used_for': 'card'}]
+        self.assertIn('EVIDENCE_DEPTH_MISMATCH', {e['code'] for e in validate_blueprint(self.tdir, over_art)['errors']})
+
+        over_dom = dict(bad_note_bp)
+        over_dom['sources'] = [{'evidence_id': dom_ev_id, 'reading_depth': 'excerpt', 'used_for': 'entries'}]
+        self.assertIn('EVIDENCE_DEPTH_MISMATCH', {e['code'] for e in validate_blueprint(self.tdir, over_dom)['errors']})
+
+        over_batch = dict(bad_note_bp)
+        over_batch['sources'] = [{'evidence_id': meta_batch['evidence_id'], 'reading_depth': 'excerpt', 'used_for': 'meta'}]
+        self.assertIn('EVIDENCE_DEPTH_MISMATCH', {e['code'] for e in validate_blueprint(self.tdir, over_batch)['errors']})
+
+        # full_context receipt with missing full_domain_context.jsonl CANNOT certify Blueprint source (A-P1-1c)
+        fc_manifest = {'complete': True, 'sha256': '0' * 64, 'base_url': 'https://insightpro-api.einsia.ai'}
+        fc_rec = self.ledger.register_evidence(
+            source_type='full_context',
+            title='Full context without file',
+            content=fc_manifest,
+            verification_level='captured',
+        )
+        fc_bp = dict(bad_note_bp)
+        fc_bp['sources'] = [{'evidence_id': fc_rec['evidence_id'], 'reading_depth': 'structured_card', 'used_for': 'full ctx'}]
+        rep_fc = validate_blueprint(self.tdir, fc_bp)
+        self.assertTrue(rep_fc['ok'])
+        self.assertEqual(rep_fc['verification_status'], 'partial')
+        self.assertIn('UNVERIFIED_BLUEPRINT_SOURCES', {w['code'] for w in rep_fc['warnings']})
+
+        # 2. Unsaved Blueprint without source_content_sha256 warns & caps at partial; bare source verification_status ignored (A-P1-2)
+        no_sha_bp = self._make_blueprint(source_idea_id='bp-src', source_version=1)
+        rep_no_sha = validate_blueprint(self.tdir, no_sha_bp)
+        self.assertTrue(rep_no_sha['ok'])
+        self.assertEqual(rep_no_sha['verification_status'], 'partial')
+        self.assertIn('MISSING_SOURCE_CONTENT_SHA256', {w['code'] for w in rep_no_sha['warnings']})
+
+        _, bare_card = self.store.save_idea(self.tdir, card, idea_id='bare-src', verification_status='verified')
+        bare_bp = self._make_blueprint(source_idea_id='bare-src', source_version=1)
+        bare_bp['source_content_sha256'] = bare_card['content_sha256']
+        rep_bare_bp = validate_blueprint(self.tdir, bare_bp)
+        self.assertEqual(rep_bare_bp['verification_status'], 'partial')
+        self.assertIn('SOURCE_CARD_NOT_VERIFIED', {w['code'] for w in rep_bare_bp['warnings']})
+        self.store.save_blueprint(self.tdir, bare_bp, blueprint_id='bp-bare', verification_status='verified')
+        # Export refuses to publish bare-verified status without real receipt
+        exp_bare = self.store.export_outputs(self.tdir)
+        bare_exported = json.loads(Path(exp_bare['blueprints']['bp-bare']['RESEARCH_BLUEPRINT.json']).read_text(encoding='utf-8'))
+        self.assertEqual(bare_exported['verification_status'], 'unverified')
+
+        # 3. Malformed section numbers return clean L1 failure (no TypeError) and CLI save-blueprint persists NOTHING on fail (A-P2-2, B-P1-4)
+        mal_bp = self._make_blueprint(source_idea_id='bp-src', source_version=1)
+        mal_bp['sections'][0]['number'] = []
+        rep_mal_bp = validate_blueprint(self.tdir, mal_bp)
+        self.assertFalse(rep_mal_bp['ok'])
+        self.assertTrue(any(e['code'] == 'SCHEMA_TYPE_ERROR' for e in rep_mal_bp['errors']))
+
+        mal_file = self.root / 'mal_bp.json'
+        mal_file.write_text(json.dumps(mal_bp), encoding='utf-8')
+        p_mal = subprocess.run(
+            [sys.executable, str(cli), '--task-dir', str(self.tdir), 'save-blueprint', '--file', str(mal_file), '--blueprint-id', 'bp-mal'],
+            capture_output=True,
+            text=True,
+            timeout=30,
+        )
+        self.assertEqual(p_mal.returncode, 1, p_mal.stderr + p_mal.stdout)
+        mal_out = json.loads(p_mal.stdout)
+        self.assertFalse(mal_out['saved'])
+        self.assertFalse((self.tdir / 'blueprints' / 'bp-mal').exists())
+
+        # Mixed string/int section numbers in a manual file on disk do NOT crash export_outputs
+        mixed_bp = self._make_blueprint(source_idea_id='bp-src', source_version=1)
+        mixed_bp['sections'][1]['number'] = '2'
+        self.store.save_blueprint(self.tdir, mixed_bp, blueprint_id='bp-mixed')
+        exp_mixed = self.store.export_outputs(self.tdir)
+        self.assertIn('bp-mixed', exp_mixed['blueprints'])
+
+        # 4. CLI validate rejects competing targets and Blueprint + Idea evidence flags with exit 2 (A-P2-3, B-P2-7)
+        for bad_argv in (
+            ['validate', '--idea-id', 'bp-src', '--blueprint-id', 'bp-bare'],
+            ['validate', '--blueprint-id', 'bp-bare', '--min-fetched-works', '1'],
+            ['validate', '--blueprint-id', 'bp-bare', '--require-web-crosscheck'],
+            ['validate', '--kind', 'blueprint'],
+        ):
+            p_cli = subprocess.run(
+                [sys.executable, str(cli), '--task-dir', str(self.tdir), *bad_argv],
+                capture_output=True,
+                text=True,
+                timeout=30,
+            )
+            self.assertEqual(p_cli.returncode, 2, f'{bad_argv}: {p_cli.stdout} {p_cli.stderr}')
+
+        # 5. Export clears stale bundles when filtering OR when source card is withdrawn (A-P1-3, B-P1-3)
+        good_bp = self._make_blueprint(source_idea_id='bp-src', source_version=1)
+        good_bp['source_content_sha256'] = src_sha
+        good_file = self.root / 'good_bp.json'
+        good_file.write_text(json.dumps(good_bp), encoding='utf-8')
+        p_ok_bp = subprocess.run(
+            [sys.executable, str(cli), '--task-dir', str(self.tdir), 'save-blueprint', '--file', str(good_file), '--blueprint-id', 'bp-active'],
+            capture_output=True,
+            text=True,
+            timeout=30,
+        )
+        self.assertEqual(p_ok_bp.returncode, 0, p_ok_bp.stderr + p_ok_bp.stdout)
+        exp_all = self.store.export_outputs(self.tdir)
+        self.assertIn('bp-active', exp_all['blueprints'])
+        self.assertTrue((self.tdir / 'outputs' / 'blueprints' / 'bp-active').is_dir())
+
+        # Filtered export removes unfiltered bp-active bundle from disk
+        exp_filt = self.store.export_outputs(self.tdir, idea_ids=['bare-src'])
+        self.assertNotIn('bp-active', exp_filt['blueprints'])
+        self.assertFalse((self.tdir / 'outputs' / 'blueprints' / 'bp-active').exists())
+
+        # Unfiltered export restores bp-active, then withdrawing bp-src removes ALL bp-src blueprints from export & disk
+        self.store.export_outputs(self.tdir)
+        self.assertTrue((self.tdir / 'outputs' / 'blueprints' / 'bp-active').is_dir())
+        submit_review(
+            self.tdir,
+            {
+                'kind': 'revision_response',
+                'actor': 'main',
+                'decisions': [{'idea_id': 'bp-src', 'action': 'withdraw', 'reason': 'Withdrawn', 'idea': card}],
+            },
+        )
+        exp_wd = self.store.export_outputs(self.tdir)
+        self.assertNotIn('bp-active', exp_wd['blueprints'])
+        self.assertFalse((self.tdir / 'outputs' / 'blueprints' / 'bp-active').exists())
+
+    def test_audit_idea_and_review_security_regressions(self):
+        self._seed_entries_and_papers(include_papers=False)
+        self.ledger.record_api_response(
+            method='POST',
+            url='https://insightpro-api.einsia.ai/api/v1/papers/batch',
+            status=200,
+            raw_bytes=json.dumps(
+                {
+                    'ok': True,
+                    'data': {
+                        'papers': [
+                            {'paper_id': 101, 'title': 'Exact Control of Gradient Flow', 'source_card_available': False},
+                            {'paper_id': 102, 'title': 'Sparse Spectral Bounds', 'source_card_available': False},
+                        ]
+                    },
+                }
+            ).encode('utf-8'),
+        )
+        abs_rec = self.ledger.register_evidence(
+            source_type='paper',
+            title='arXiv Abstract Only',
+            url='https://arxiv.org/abs/2605.00005',
+            content={'truncated': False, 'excerpt_text': 'Abstract only'},
+            verification_level='captured',
+        )
+
+        # 1. API paper URL WITHOUT explicit paper_id must still fail on mismatched title (A-P1-6a)
+        url_only_mis = _make_card()
+        url_only_mis['previous_work'][0] = {
+            'title': 'Completely Fabricated Title',
+            'url': 'https://insightpro-api.einsia.ai/api/v1/papers/101',
+            'read_depth': 'metadata',
+            'source_location': 'metadata',
+            'overlap': 'o',
+            'difference': 'd',
+        }
+        url_only_mis['previous_work'][1].update({'title': 'Sparse Spectral Bounds', 'read_depth': 'metadata'})
+        url_only_mis['previous_work'][2] = {
+            'title': 'arXiv Abstract Only',
+            'url': 'https://arxiv.org/abs/2605.00005',
+            'evidence_id': abs_rec['evidence_id'],
+            'read_depth': 'abstract',
+            'source_location': 'abstract',
+            'overlap': 'o',
+            'difference': 'd',
+        }
+        self.assertIn('INCONSISTENT_WORK_IDENTITY', {e['code'] for e in validate_idea(self.tdir, url_only_mis)['errors']})
+
+        # 2. arXiv /abs/ page labeled 'excerpt' fails EVIDENCE_WORK_MISMATCH, and 'abstract' counts as index_only not fetched (A-P1-6b)
+        abs_excerpt = json.loads(json.dumps(url_only_mis))
+        abs_excerpt['previous_work'][0]['title'] = 'Exact Control of Gradient Flow'
+        abs_excerpt['previous_work'][2]['read_depth'] = 'excerpt'
+        self.assertIn('EVIDENCE_WORK_MISMATCH', {e['code'] for e in validate_idea(self.tdir, abs_excerpt)['errors']})
+
+        abs_honest = json.loads(json.dumps(abs_excerpt))
+        abs_honest['previous_work'][2]['read_depth'] = 'abstract'
+        rep_idx = validate_idea(self.tdir, abs_honest, require_web_crosscheck=True)
+        self.assertTrue(rep_idx['ok'], rep_idx)
+        self.assertEqual(rep_idx['verification_status'], 'partial')
+        self.assertEqual(rep_idx['evidence_summary']['fetched_previous_work'], 0)
+        self.assertIn('INDEX_ONLY_PREVIOUS_WORK', {w['code'] for w in rep_idx['warnings']})
+        self.assertIn(
+            'INSUFFICIENT_FETCHED_WORKS',
+            {e['code'] for e in validate_idea(self.tdir, abs_honest, require_web_crosscheck=True, min_fetched_works=1)['errors']},
+        )
+
+        # 3. Stable card origin ownership & non-string actor safety (A-P1-4, B-P1-4, B-P1-5)
+        multi_dir, _ = self.store.init_task(question='Ownership persistence', mode='native_multi', primary_domain='dom')
+        ml = EvidenceLedger.for_task(multi_dir, actor='alice')
+        ml.record_api_response(
+            method='GET',
+            url='https://insightpro-api.einsia.ai/api/v1/domains/dom/overview',
+            status=200,
+            raw_bytes=json.dumps(
+                {'ok': True, 'data': {'insights': [{'id': 'dom-I0001', 'kind': 'insight', 'unit': 'dom'}], 'problems': [{'id': 'dom-P0001', 'kind': 'problem', 'unit': 'dom'}]}}
+            ).encode('utf-8'),
+        )
+        ml.record_api_response(
+            method='POST',
+            url='https://insightpro-api.einsia.ai/api/v1/papers/batch',
+            status=200,
+            raw_bytes=json.dumps(
+                {'ok': True, 'data': {'papers': [{'paper_id': 101, 'title': 'Prior Work 1'}, {'paper_id': 102, 'title': 'Prior Work 2'}, {'paper_id': 103, 'title': 'Prior Work 3'}]}}
+            ).encode('utf-8'),
+        )
+        ml.register_evidence(
+            source_type='web',
+            title='Web frontier',
+            url='https://api.openalex.org/works?search=x',
+            content={'papers': []},
+            verification_level='captured',
+        )
+        base_card = _make_card()
+        self.store.save_idea(multi_dir, base_card, idea_id='owned-1', actor='alice')
+        _, saved_crit, crit_rep = submit_review(
+            multi_dir,
+            {
+                'kind': 'critique',
+                'actor': 'critic',
+                'notes': [{'target_actor': 'alice', 'idea_ids': ['owned-1'], 'assessment': 'Sound', 'suggestion': 'Clarify'}],
+            },
+        )
+        self.assertTrue(crit_rep['ok'])
+        # Critic (or another actor) saves v2: alice MUST remain owner, critique stays valid, AND alice CANNOT act as selector!
+        self.store.save_idea(multi_dir, dict(base_card, title='Revised by Critic'), idea_id='owned-1', actor='critic', parent_version=1)
+        self.assertTrue(validate_review(multi_dir, saved_crit['review_id'])['ok'])
+        self.assertIn(
+            'SELECTOR_NOT_INDEPENDENT',
+            {
+                e['code']
+                for e in validate_review(
+                    multi_dir, {'kind': 'selection', 'actor': 'alice', 'selected': [{'rank': 1, 'idea_id': 'owned-1', 'reason': 'x'}]}
+                )['errors']
+            },
+        )
+        # List-valued actor must fail cleanly without TypeError
+        list_actor_rep = validate_review(
+            multi_dir, {'kind': 'selection', 'actor': ['alice'], 'selected': [{'rank': 1, 'idea_id': 'owned-1', 'reason': 'x'}]}
+        )
+        self.assertFalse(list_actor_rep['ok'])
+        self.assertIn('SCHEMA_TYPE_ERROR', {e['code'] for e in list_actor_rep['errors']})
+
+        # 4. Spoofed caller seq=1 AND concurrent withdrawal before commit cannot bypass later withdrawal in submit_review (A-P1-5)
+        wd_card = self.store.load_idea(multi_dir, 'owned-1')
+        _, _, wd_rep = submit_review(
+            multi_dir,
+            {
+                'kind': 'revision_response',
+                'actor': 'alice',
+                'decisions': [{'idea_id': 'owned-1', 'action': 'withdraw', 'reason': 'Withdrawn', 'idea': wd_card}],
+            },
+        )
+        self.assertTrue(wd_rep['ok'], wd_rep)
+        sel_path, _, sel_spoof_rep = submit_review(
+            multi_dir,
+            {
+                'kind': 'selection',
+                'actor': 'selector-indep',
+                'seq': 1,
+                'selected': [{'rank': 1, 'idea_id': 'owned-1', 'reason': 'Spoofed early seq'}],
+            },
+            review_id='spoof-seq-sel',
+        )
+        self.assertIsNone(sel_path)
+        self.assertFalse(sel_spoof_rep['ok'])
+        self.assertIn('SELECTED_WITHDRAWN_IDEA', {e['code'] for e in sel_spoof_rep['errors']})
+        self.assertFalse((multi_dir / 'reviews' / 'spoof-seq-sel.json').exists())
+
+        # Concurrent withdrawal landing between pre-validation and save_review lock acquisition aborts cleanly
+        from unittest.mock import patch
+        race_dir, _ = self.store.init_task(question='Race selection', mode='native_multi', primary_domain='dom')
+        rl = EvidenceLedger.for_task(race_dir, actor='alice')
+        rl.record_api_response(
+            method='GET',
+            url='https://insightpro-api.einsia.ai/api/v1/domains/dom/overview',
+            status=200,
+            raw_bytes=json.dumps({'ok': True, 'data': {'insights': [{'id': 'dom-I0001', 'kind': 'insight', 'unit': 'dom'}], 'problems': [{'id': 'dom-P0001', 'kind': 'problem', 'unit': 'dom'}]}}).encode('utf-8'),
+        )
+        rl.record_api_response(
+            method='POST',
+            url='https://insightpro-api.einsia.ai/api/v1/papers/batch',
+            status=200,
+            raw_bytes=json.dumps({'ok': True, 'data': {'papers': [{'paper_id': 101, 'title': 'Prior Work 1'}, {'paper_id': 102, 'title': 'Prior Work 2'}, {'paper_id': 103, 'title': 'Prior Work 3'}]}}).encode('utf-8'),
+        )
+        rl.register_evidence(source_type='web', title='w', url='https://api.openalex.org/works?search=r', content={'papers': []}, verification_level='captured')
+        self.store.save_idea(race_dir, base_card, idea_id='race-1', actor='alice')
+        orig_save_review = self.store.__class__.save_review
+
+        def _racy_save_review(store_self, td, rev, **kw):
+            if kw.get('review_id') == 'race-sel':
+                orig_save_review(
+                    store_self,
+                    td,
+                    {'kind': 'revision_response', 'actor': 'alice', 'decisions': [{'idea_id': 'race-1', 'action': 'withdraw', 'reason': 'Late withdraw', 'idea': base_card}]},
+                    review_id='wd-race',
+                )
+            return orig_save_review(store_self, td, rev, **kw)
+
+        with patch.object(self.store.__class__, 'save_review', _racy_save_review):
+            r_path, _, r_rep = submit_review(
+                race_dir,
+                {'kind': 'selection', 'actor': 'selector-indep', 'selected': [{'rank': 1, 'idea_id': 'race-1', 'reason': 'Race pick'}]},
+                review_id='race-sel',
+            )
+        self.assertIsNone(r_path)
+        self.assertFalse(r_rep['ok'])
+        self.assertIn('SELECTED_WITHDRAWN_IDEA', {e['code'] for e in r_rep['errors']})
+        self.assertFalse((race_dir / 'reviews' / 'race-sel.json').exists())
 
 
 if __name__ == '__main__':

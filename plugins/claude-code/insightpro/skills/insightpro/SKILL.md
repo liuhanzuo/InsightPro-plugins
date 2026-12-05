@@ -22,13 +22,14 @@ Load files under `references/` on demand rather than reading all references upfr
 
 | User intent | Workflow | Completion rule |
 |---|---|---|
-| Domain lookup / mechanism or paper question | **Direct Lookup** | Run `stats`, `domains`, `domain`, `semantic`, `search`, `entry`, `paper`. Answer directly from verified outputs—do **not** force a simple lookup into an Idea Card or export run. |
-| Single-session structured proposal / Strict Single | **Ideation** | `init-task` -> 3-stage API + public literature checks -> `save-idea` -> `validate` -> `export`. Deliver `IDEAS.json`, `IDEA.md`, `SEARCH_LOG.md`, `SUMMARY.md`. Read `references/ideation.md` and `references/novelty-crosscheck.md`. |
-| Explore multiple directions / critique / synthesize | **Native Multi-Agent** | Use the host's native delegation/swarm/team tools over one `task_id` (`worker-brief`), then `validate` and `export`. Read `references/collaboration.md`. |
+| Domain lookup / mechanism or paper question | **Direct Lookup** | Run `stats`, `domains`, `domain`, `semantic`, `search`, `entry`, `paper`. Answer directly from verified outputs in the user's language—do **not** force a simple lookup into an Idea Card or export run. |
+| Single-session structured proposal / Strict Single | **Ideation** | `init-task` -> 3-stage API + public literature checks -> `save-idea` -> `validate --require-web-crosscheck` -> `export`. Deliver `IDEAS.json`, `IDEA.md`, `SEARCH_LOG.md`, `SUMMARY.md`. Read `references/ideation.md` and `references/novelty-crosscheck.md`. |
+| Explore multiple directions / critique / synthesize | **Native Multi-Agent** | Use the host's native delegation/swarm/team tools over one `task_id` (`worker-brief`), then `validate --require-web-crosscheck` and `export`. Read `references/collaboration.md`. |
+| Expand validated card into full technical design | **Research Blueprint** | Freeze validated `ideas/<id>/vNNN.json` -> write 9-section blueprint -> `save-blueprint` -> `validate --blueprint-id` -> `export`. Read `references/blueprint.md`. |
 
-Never spawn nested CLI processes (`claude -p`, `codex exec`, etc.) or switch the user's model,
-permissions, or quota profile. If the user asks for `strict_single` while the host is already running
-an active multi-agent/Ultra session, disclose clearly that host delegation controls remain active.
+Never spawn nested CLI processes or switch the user's model, permissions, or quota profile. If the
+user asks for `strict_single` while the host is already running an active multi-agent/Ultra session,
+disclose clearly that host delegation controls remain active.
 
 ## 2. Core Research Procedure
 
@@ -39,27 +40,32 @@ an active multi-agent/Ultra session, disclose clearly that host delegation contr
    - Quick connectivity & live corpus size check: `insightpro_cli.py stats`
    - Initialize structured work with `--scope` carrying prior conversation constraints:
      `insightpro_cli.py init-task --question "<question>" --scope "<constraints>" --mode native_research`
+     (pass `--knowledge-mode full` when complete domain export via `domain-context` is desired).
    - If an earlier unlogged lookup escalates into an Idea Card, re-run the cited lookups with
      `--task-dir <abs_task_dir> --actor <actor_id>` so immutable SHA-256 snapshots are captured.
 2. **Explore InsightPro & Public Frontier** (`references/knowledge-api.md`, `references/novelty-crosscheck.md`):
    - **Domain first**: run `domains` with colloquial and technical phrasings, open top candidates with
-     `domain <id>`, then use `semantic --domain <id>`, `entries --kind problem|insight`, `entry`, and
-     `paper`/`papers`. Cross-library semantic search without `--domain` mixes unrelated fields.
-   - **Web cross-checks**: run `web-search`, `web-citing`, `web-fetch` (or log host web tool hits via
-     `register-evidence`) before claiming `verified` novelty checks.
+     `domain <id>`, then use `semantic --domain <id>`, `entries --kind problem|insight`, `search --fields`,
+     `entry`, and `paper`/`papers`. Pass `--lang zh` to query Chinese original InsightPro records when helpful.
+   - **Web cross-checks**: run `web-search`, `web-citing`, and `web-fetch` (fetching `>= 3` key prior-work
+     sources, or log host web hits via `register-evidence`) across all three novelty checkpoints.
 3. **Synthesize & Collaborate** (`references/ideation.md`, `references/collaboration.md`, `references/deliverables.md`):
+   - Pursue bold yet grounded hypotheses across G01–G06; never drop a strong hypothesis solely because
+     experiments are unrun, yet repair real duplication or logic contradictions substantively.
    - Cite real InsightPro problem ID(s) in `problem` and insight ID(s) in `mechanism` captured in the
-     current task, plus `>= 3` distinct `previous_work` comparisons and honest `novelty_check` fields.
-   - For multi-agent work, build each child's prompt via
-     `insightpro_cli.py worker-brief --task-dir <abs_dir> --actor <worker_id> --role explore|critique|revise|select|custom [--access shared-write|return-only]`.
+     current task, plus `>= 3` distinct `previous_work` comparisons and complete `novelty_check` fields.
+   - For multi-agent work or blueprint expansion, build each child's prompt via
+     `insightpro_cli.py worker-brief --task-dir <abs_dir> --actor <worker_id> --role explore|critique|revise|select|blueprint|custom [--access shared-write|return-only]`.
      Use `--access return-only` whenever a worker runs in a read-only sandbox or isolated worktree
      without write access to `<abs_dir>`, and have the parent persist returned artifacts with `--actor`.
-4. **Validate, Export & Hand Control Back** (`references/deliverables.md`):
-   - For structured Ideation / Multi-Agent runs: persist via `save-idea` / `save-review`, verify via
-     `validate --task-dir <abs_dir> [--require-web-crosscheck]`, and render deliverables via `export`.
-   - For Research Blueprint expansion (`references/blueprint.md`), freeze and cite a specific validated
-     card version (`ideas/<id>/vNNN.json`).
-   - Keep unrelated workspace files clean so the user continues derivation, coding, or writing seamlessly.
+4. **Validate, Export & Report in User's Language** (`references/deliverables.md`):
+   - Run `save-idea` / `save-review` / `save-blueprint`, verify with
+     `validate --task-dir <abs_dir> --require-web-crosscheck` (add `--min-fetched-works 3` when full-text/excerpt
+     reading is required), and render deliverables via `export`.
+   - For Research Blueprint expansion (`references/blueprint.md`), freeze and cite exact validated card
+     version `ideas/<id>/vNNN.json` via `save-blueprint --source-idea-id <id> --source-version <N>`.
+   - Present final research summaries, novelty verdicts, unresolved risks, and artifact paths in the
+     user's language while keeping unrelated workspace files clean.
 
 ## 3. Epistemic & Security Discipline
 
@@ -69,19 +75,20 @@ an active multi-agent/Ultra session, disclose clearly that host delegation contr
   Distinguish verified facts, derivations, and testable hypotheses.
 - **Count semantics**: `paper_count` is internal library support count, not citation count or proof an
   obstacle remains open. Record failed API/web lookups honestly rather than treating errors as novelty.
-- **Validation scope**: Passing `validate` checks JSON Schema, evidence-hash integrity, and chronological
-  review invariants only (`verified`, `partial`, or `unverified`); it never proves scientific truth.
+- **Validation scope**: Passing `validate` checks JSON Schema, evidence-hash integrity, title/identity
+  agreement, and chronological review invariants (`verified`, `partial`, or `unverified`); it never proves
+  scientific truth.
 - **Privacy & cleanup**: Evidence shards/snapshots redact common secrets before hashing. Support
   `clean-task --evidence-only` on request, noting that clearing evidence downgrades status to `unverified`.
 
 ## References (Load on Demand)
 
-- `references/knowledge-api.md` — CLI commands, retrieval workflow, and degraded/offline rules
-- `references/ideation.md` — Problem/insight framing, G01–G06 lenses, bold-yet-grounded principles
-- `references/novelty-crosscheck.md` — Three-checkpoint public literature audit and overlap handling
-- `references/collaboration.md` — Harness-native single/multi-agent invariants, dual handoff modes, reviews
-- `references/deliverables.md` — Idea Card & Review schemas, validation tiers, and task export commands
-- `references/blueprint.md` — Optional 9-section Research Blueprint expansion with frozen card version
+- `references/knowledge-api.md` — CLI commands, search craft, `full` mode, and degraded/offline rules
+- `references/ideation.md` — 8-step workflow, G01–G06 criteria, bold-yet-grounded rules
+- `references/novelty-crosscheck.md` — Three-checkpoint public literature audit, source reading & overlap handling
+- `references/collaboration.md` — Anti-conservatism critique, revision accountability, independent selection
+- `references/deliverables.md` — Idea/Review/Blueprint schemas, 3-layer validation, and task export commands
+- `references/blueprint.md` — 9-section Research Blueprint writing discipline, validation, and provenance lock
 
 ## Claude Code Adapter Notes
 

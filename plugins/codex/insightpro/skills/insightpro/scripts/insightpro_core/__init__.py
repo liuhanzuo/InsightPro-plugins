@@ -12,7 +12,7 @@ def _load_core_version():
             text = candidate.read_text(encoding='utf-8').strip()
             if text:
                 return text
-    return '0.3.0'
+    return '0.4.0'
 
 
 CORE_VERSION = _load_core_version()

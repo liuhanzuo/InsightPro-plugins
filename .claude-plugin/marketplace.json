@@ -5,13 +5,13 @@
   },
   "metadata": {
     "description": "Research domains, insights, problems, papers, and validated ideation",
-    "version": "0.3.0"
+    "version": "0.4.0"
   },
   "plugins": [
     {
       "name": "insightpro",
       "source": "./plugins/claude-code/insightpro",
-      "version": "0.3.0",
+      "version": "0.4.0",
       "description": "Research domains, insights, problems, papers, and validated ideation"
     }
   ]

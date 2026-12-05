@@ -228,7 +228,7 @@ class EvidenceAndConcurrencyTests(unittest.TestCase):
             actor='explorer-a',
         )
         cli = ROOT / 'plugins' / 'codex' / 'insightpro' / 'skills' / 'insightpro' / 'scripts' / 'insightpro_cli.py'
-        for role in ('explore', 'critique', 'revise', 'select'):
+        for role in ('explore', 'critique', 'revise', 'select', 'blueprint'):
             proc = subprocess.run(
                 [
                     sys.executable,
@@ -256,8 +256,15 @@ class EvidenceAndConcurrencyTests(unittest.TestCase):
             self.assertEqual(out['task_dir'], str(self.tdir.resolve()))
             self.assertIn(f'--actor worker-{role}', out['brief'])
             self.assertIn(f'focus-{role}', out['brief'])
-            if role in ('critique', 'select'):
+            if role in ('critique', 'select', 'blueprint'):
                 self.assertIn('idea-seed', out['brief'])
+            if role == 'blueprint':
+                self.assertIn('save-blueprint', out['brief'])
+                self.assertIn('blueprint.md', out['brief'])
+            elif role == 'select':
+                self.assertIn('evidence leads', out['brief'])
+            elif role == 'revise':
+                self.assertIn('no experimental', out['brief'])
 
     def test_task_status_before_validation(self):
         cli = ROOT / 'plugins' / 'codex' / 'insightpro' / 'skills' / 'insightpro' / 'scripts' / 'insightpro_cli.py'
@@ -374,6 +381,15 @@ class EvidenceAndConcurrencyTests(unittest.TestCase):
         self.assertIn('Verify Lemma 2', brief['brief'])
         self.assertIn('--no-log', brief['brief'])
 
+        full_dir, _ = self.store.init_task(
+            question='Full context brief test',
+            knowledge_mode='full',
+            primary_domain='adaptive-compute-termination',
+        )
+        full_brief = self.store.build_worker_brief(full_dir, actor='w2', role='explore')
+        self.assertIn('domain-context adaptive-compute-termination', full_brief['brief'])
+        self.assertIn('full_domain_context.jsonl', full_brief['brief'])
+
     def test_init_task_validation_and_parent_version_conflict(self):
         with self.assertRaises(APIError):
             self.store.init_task(question='Bad base', api_base_url='https://user:pass@evil.example')
@@ -395,6 +411,103 @@ class EvidenceAndConcurrencyTests(unittest.TestCase):
         self.store.save_idea(t2, dict(base_card, title='C2'), idea_id='c1', parent_version=1)
         with self.assertRaises(ValueError):
             self.store.save_idea(t2, dict(base_card, title='Stale'), idea_id='c1', parent_version=1)
+
+    def test_audit_lifecycle_locks_symlink_latest_and_brief_fixes(self):
+        # 1. Symlinked latest.json must fail boundary check BEFORE reading outside file (A-P2-1)
+        outside = self.root / 'outside.json'
+        outside.write_text(json.dumps({'version': 9, 'provenance': {'actor': 'evil'}}), encoding='utf-8')
+        sym_dir = self.tdir / 'ideas' / 'sym-latest'
+        sym_dir.mkdir(parents=True)
+        (sym_dir / 'latest.json').symlink_to(outside)
+        with self.assertRaises(ValueError):
+            self.store.save_idea(self.tdir, {'title': 'T'}, idea_id='sym-latest', actor='alice')
+        (sym_dir / 'latest.json').unlink()
+
+        # 2. Stale-generation receipt, validation report, and write_full_context blocked after clean_task (B-P1-1, B-P1-2)
+        old_ledger = EvidenceLedger.for_task(self.tdir, actor='worker-old')
+        old_ledger.record_api_response(
+            method='GET',
+            url='https://insightpro-api.einsia.ai/api/v1/stats',
+            status=200,
+            raw_bytes=b'{"ok":true,"data":{"domains":856}}',
+        )
+        _, saved = self.store.save_idea(
+            self.tdir,
+            {
+                'title': 'Gen Test',
+                'problem': 'P',
+                'mechanism': 'M',
+                'previous_work': [{'title': f'W{i}', 'url': f'https://example.org/{i}', 'read_depth': 'abstract', 'source_location': 'abs', 'overlap': 'o', 'difference': 'd'} for i in range(3)],
+                'novelty_check': {'search_queries': ['q'], 'closest_work': 'W0', 'already_done_test': 'd', 'remaining_contribution': 'r', 'unresolved_risks': 'k'},
+                'experiment': 'e',
+                'failure_conditions': 'f',
+                'scientific_potential': 'p',
+            },
+            idea_id='gen-idea',
+        )
+        self.store.clean_task(self.tdir, evidence_only=True)
+
+        stale_binding = {
+            'idea_id': 'gen-idea',
+            'version': 1,
+            'content_sha256': saved['content_sha256'],
+            'evidence_generation': 1,
+            'verification_status': 'verified',
+            'checked_at': '2026-12-05T00:00:00+00:00',
+        }
+        res_upd = self.store.update_idea_status(
+            self.tdir,
+            'gen-idea',
+            'verified',
+            expected_version=1,
+            expected_content_sha256=saved['content_sha256'],
+            validation_binding=stale_binding,
+            expected_generation=1,
+        )
+        self.assertIsNone(res_upd)
+        self.assertFalse((self.tdir / 'validation' / 'ideas' / 'gen-idea@v001.json').exists())
+        self.assertEqual(self.store.load_idea(self.tdir, 'gen-idea')['verification_status'], 'unverified')
+
+        rep_path, _ = self.store.save_validation_report(
+            self.tdir,
+            {
+                'ok': True,
+                'status': 'pass',
+                'verification_status': 'verified',
+                'task_id': self.meta['task_id'],
+                'checked_at': 'x',
+                'evidence_generation': 1,
+                'errors': [],
+                'warnings': [],
+                'scope_disclaimer': 'd',
+            },
+            name='stale-report',
+        )
+        self.assertIsNone(rep_path)
+        self.assertFalse((self.tdir / 'validation' / 'latest.json').exists())
+
+        fc_res = old_ledger.write_full_context('dom', '{"id":"dom-P1","kind":"problem"}\n', {'complete': True})
+        self.assertFalse(fc_res['persisted'])
+        self.assertFalse((self.tdir / 'evidence' / 'full_domain_context.jsonl').exists())
+
+        # Full task delete + recreate with SAME task_id gets a new task_instance_id blocking pre-delete ledger handle
+        re_dir, _ = self.store.init_task(question='Recreate', task_id='recreated-tid')
+        pre_del_ledger = EvidenceLedger.for_task(re_dir, actor='ghost')
+        self.store.clean_task(re_dir, evidence_only=False)
+        re_dir2, re_meta2 = self.store.init_task(question='Recreate 2', task_id='recreated-tid')
+        self.assertIn('task_instance_id', re_meta2)
+        ghost_res = pre_del_ledger.register_evidence(source_type='web', title='Ghost', url='https://example.org/g', content='x')
+        self.assertFalse(ghost_res.get('persisted', True))
+        self.assertEqual(list((re_dir2 / 'evidence' / 'shards').glob('*.jsonl')), [])
+
+        # 3. worker-brief blueprint shared-write includes --file and full-mode return-only avoids writable task cmds (B-P2-6)
+        full_dir, _ = self.store.init_task(question='Return-only full mode brief', knowledge_mode='full', primary_domain='dom')
+        ro_full = self.store.build_worker_brief(full_dir, actor='reader', role='explore', access_mode='return-only')
+        self.assertIn('Do NOT attempt to write', ro_full['brief'])
+        self.assertIn('--output-dir <scratch_dir>', ro_full['brief'])
+        self.assertNotIn('Export and read', ro_full['brief'])
+        sw_bp = self.store.build_worker_brief(full_dir, actor='writer', role='blueprint', access_mode='shared-write')
+        self.assertIn('save-blueprint --file <blueprint.json>', sw_bp['brief'])
 
 
 if __name__ == '__main__':

@@ -347,6 +347,33 @@ class KnowledgeMockTests(unittest.TestCase):
         self.assertEqual(len(rows), 2)
         self.assertTrue(manifest['complete'])
 
+        cli_env = dict(os.environ, NO_PROXY='127.0.0.1,localhost', no_proxy='127.0.0.1,localhost')
+        for proxy_key in ('HTTP_PROXY', 'HTTPS_PROXY', 'http_proxy', 'https_proxy'):
+            cli_env.pop(proxy_key, None)
+        s_proc = subprocess.run(
+            [
+                sys.executable,
+                str(CLI),
+                '--task-dir',
+                str(tdir),
+                '--json',
+                'search',
+                'stopping',
+                '--domain',
+                'test-domain',
+                '--fields',
+                'statement',
+            ],
+            env=cli_env,
+            capture_output=True,
+            text=True,
+            timeout=30,
+        )
+        self.assertEqual(s_proc.returncode, 0, s_proc.stderr + s_proc.stdout)
+        self.assertTrue(
+            any(m == 'GET' and p == '/api/v1/search' and qs.get('fields') == 'statement' for m, p, qs in self.state.calls)
+        )
+
         ev = extract_verified_evidence(tdir, expected_base_url=self.base)
         self.assertEqual(ev['integrity_errors'], [])
         self.assertIn('test-domain-I0001', ev['entries_by_id'])
