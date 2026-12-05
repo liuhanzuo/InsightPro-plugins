@@ -1,11 +1,13 @@
 """Task-scoped artifact storage (.insightpro/tasks/<task_id>/), decoupled from harness sessions."""
 from contextlib import nullcontext
 from datetime import datetime, timezone
+import hashlib
 import json
 import os
 from pathlib import Path
 import re
 import shlex
+import stat
 import uuid
 
 from .. import CORE_VERSION, PUBLIC_API, SCHEMA_VERSION
@@ -21,6 +23,7 @@ from ..utils import (
     redact_secrets,
     redact_value,
     safe_unlink_tree,
+    sha256_file,
     slugify,
     utc_now,
     validate_identifier,
@@ -872,10 +875,17 @@ class TaskStore:
                 if val_sub_dir.exists() or os.path.islink(val_sub_dir):
                     safe_unlink_tree(val_sub_dir, tpath)
 
-            for stale_out in ('IDEAS.json', 'IDEA.md', 'SEARCH_LOG.md', 'SUMMARY.md', 'blueprints'):
-                p = tpath / 'outputs' / stale_out
-                if p.exists() or os.path.islink(p):
-                    safe_unlink_tree(p, tpath)
+            out_clean_dir = tpath / 'outputs'
+            if os.path.islink(out_clean_dir):
+                safe_unlink_tree(out_clean_dir, tpath)
+            elif out_clean_dir.is_dir():
+                ensure_within(out_clean_dir, tpath)
+                for stale_out in ('IDEAS.json', 'IDEA.md', 'SEARCH_LOG.md', 'SUMMARY.md', 'evidence_index.json', 'blueprints'):
+                    p = out_clean_dir / stale_out
+                    if p.exists() or os.path.islink(p):
+                        safe_unlink_tree(p, tpath)
+                for leftover in list(out_clean_dir.glob('.blueprints.stage.*')):
+                    safe_unlink_tree(leftover, tpath)
 
             for idea in self.list_ideas(tpath):
                 self.update_idea_status(
@@ -906,8 +916,13 @@ class TaskStore:
         tpath = Path(task_dir).resolve()
         with locked_file(ensure_within(tpath / '.generation.lock', tpath)):
             meta = self.load_task(tpath)
-            out_dir = ensure_within(tpath / 'outputs', tpath)
+            out_dir = tpath / 'outputs'
+            if os.path.islink(out_dir):
+                raise ValueError(f'Symlinked outputs directory is not allowed: {out_dir}')
+            out_dir = ensure_within(out_dir, tpath)
             out_dir.mkdir(parents=True, exist_ok=True)
+            for leftover in list(out_dir.glob('.blueprints.stage.*')):
+                safe_unlink_tree(leftover, tpath)
 
             merge_error = None
             try:
@@ -1030,6 +1045,7 @@ class TaskStore:
 
             # Export validated / bound Research Blueprints into staging tree, then replace outputs/blueprints atomically
             exported_blueprints = {}
+            bp_meta_by_id = {}
             blueprint_summaries = []
             blueprints_out_root = ensure_within(out_dir / 'blueprints', tpath)
             stage_dir = ensure_within(out_dir / f'.blueprints.stage.{uuid.uuid4().hex[:8]}', tpath)
@@ -1143,6 +1159,22 @@ class TaskStore:
                             )
 
                     raw_sources = bp_copy.get('sources') if isinstance(bp_copy.get('sources'), list) else []
+                    if bp_copy.get('verification_status') == 'verified':
+                        fc_verified = bool(ev.get('verified_full_context_ids'))
+                        for src in raw_sources:
+                            if not isinstance(src, dict):
+                                continue
+                            sev_id = src.get('evidence_id')
+                            spath = str(src.get('path') or '').strip().lstrip('./')
+                            if sev_id and sev_id not in ev['verified_records_by_id']:
+                                bp_copy['verification_status'] = 'partial'
+                                bp_copy.pop('validation_binding', None)
+                                break
+                            if spath == 'evidence/full_domain_context.jsonl' and not fc_verified:
+                                bp_copy['verification_status'] = 'partial'
+                                bp_copy.pop('validation_binding', None)
+                                break
+                    raw_sections = bp_copy.get('sections') if isinstance(bp_copy.get('sections'), list) else []
                     raw_additions = bp_copy.get('writer_additions')
                     additions = raw_additions if isinstance(raw_additions, list) else ([str(raw_additions)] if raw_additions else [])
                     raw_unresolved = bp_copy.get('unresolved')
@@ -1159,6 +1191,7 @@ class TaskStore:
                             'original_fields': canonical_idea_content(frozen_src_card) if frozen_src_card else None,
                             'reviews': related_reviews,
                             'evidence_count': ev['stats']['total_records'],
+                            'evidence_index': 'outputs/evidence_index.json',
                             'writing_stage': {
                                 'core_mechanism_status': bp_copy.get('core_mechanism_status'),
                                 'writer_additions': additions,
@@ -1166,6 +1199,34 @@ class TaskStore:
                                 'sources': raw_sources,
                             },
                             'provenance': 'Retrospective extraction of explicit saved outputs, not reconstructed private reasoning.',
+                        },
+                    )
+                    atomic_write_json(
+                        ensure_within(stage_bp_dir / 'mechanisms.json', tpath),
+                        {
+                            'schema': 'blueprint-mechanisms-v1',
+                            'task_id': meta['task_id'],
+                            'blueprint_id': bp_id,
+                            'blueprint_version': bp_ver,
+                            'verification_status': bp_copy.get('verification_status', 'unverified'),
+                            'source_idea_id': src_id,
+                            'source_version': src_ver,
+                            'source_content_sha256': bp_copy.get('source_content_sha256'),
+                            'core_mechanism_status': bp_copy.get('core_mechanism_status'),
+                            'original_problem': frozen_src_card.get('problem') if isinstance(frozen_src_card, dict) else None,
+                            'original_mechanism': frozen_src_card.get('mechanism') if isinstance(frozen_src_card, dict) else None,
+                            'elaboration_section': next(
+                                (
+                                    sec.get('content')
+                                    for sec in raw_sections
+                                    if isinstance(sec, dict) and sec.get('number') == 4
+                                ),
+                                None,
+                            ),
+                            'writer_additions': additions,
+                            'unresolved': unresolved,
+                            'sources': raw_sources,
+                            'evidence_index': 'outputs/evidence_index.json',
                         },
                     )
 
@@ -1179,7 +1240,6 @@ class TaskStore:
                         f'**Core mechanism status**: `{bp_copy.get("core_mechanism_status")}`',
                         '',
                     ]
-                    raw_sections = bp_copy.get('sections') if isinstance(bp_copy.get('sections'), list) else []
                     for sec in sorted(
                         raw_sections,
                         key=lambda x: _safe_int_sort_key(x.get('number', 999)) if isinstance(x, dict) else (1, str(x)),
@@ -1217,7 +1277,9 @@ class TaskStore:
                         'RESEARCH_BLUEPRINT.md': str(final_bp_dir / 'RESEARCH_BLUEPRINT.md'),
                         'IDEA_CARD.json': str(final_bp_dir / 'IDEA_CARD.json'),
                         'research_record.json': str(final_bp_dir / 'research_record.json'),
+                        'mechanisms.json': str(final_bp_dir / 'mechanisms.json'),
                     }
+                    bp_meta_by_id[bp_id] = bp_copy
                     blueprint_summaries.append(
                         f'- **{bp_copy.get("title")}** (`{bp_id}`, {bp_ver_label}, `{bp_vstatus}` · '
                         f'from `{src_id}@v{src_ver}`, mechanism `{bp_copy.get("core_mechanism_status")}`)'
@@ -1352,6 +1414,148 @@ class TaskStore:
                     safe_unlink_tree(stage_dir, tpath)
                 raise
 
+            def _safe_file_digest(file_path):
+                try:
+                    resolved = ensure_within(file_path, tpath)
+                except ValueError:
+                    return None
+                flags = os.O_RDONLY | getattr(os, 'O_NOFOLLOW', 0)
+                try:
+                    fd = os.open(str(resolved), flags)
+                except OSError:
+                    return None
+                try:
+                    st = os.fstat(fd)
+                    if not stat.S_ISREG(st.st_mode):
+                        return None
+                    h = hashlib.sha256()
+                    total_bytes = 0
+                    while True:
+                        chunk = os.read(fd, 65536)
+                        if not chunk:
+                            break
+                        h.update(chunk)
+                        total_bytes += len(chunk)
+                finally:
+                    os.close(fd)
+                return {
+                    'path': resolved.relative_to(tpath).as_posix(),
+                    'bytes': total_bytes,
+                    'sha256': h.hexdigest(),
+                }
+
+            shard_entries = []
+            shards_dir = tpath / 'evidence' / 'shards'
+            if shards_dir.is_dir():
+                for sp in sorted(shards_dir.glob('*.jsonl')):
+                    dig = _safe_file_digest(sp)
+                    if dig is not None:
+                        dig['actor'] = sp.stem
+                        shard_entries.append(dig)
+
+            response_entries = []
+            resp_dir = tpath / 'evidence' / 'responses'
+            if resp_dir.is_dir():
+                for rp in sorted(resp_dir.glob('*.json')):
+                    dig = _safe_file_digest(rp)
+                    if dig is not None:
+                        response_entries.append(dig)
+
+            ledger_entry = _safe_file_digest(tpath / 'evidence' / 'ledger.jsonl')
+            if ledger_entry is not None and merge_error:
+                ledger_entry['stale'] = True
+                ledger_entry['merge_error'] = merge_error
+            fc_ids = sorted(ev.get('verified_full_context_ids') or ())
+            fc_info = ev.get('full_context_file')
+            fc_entry = dict(fc_info) if isinstance(fc_info, dict) else _safe_file_digest(tpath / 'evidence' / 'full_domain_context.jsonl')
+            if fc_entry is not None:
+                fc_entry['verified'] = bool(fc_ids and isinstance(fc_info, dict) and fc_entry.get('sha256') == fc_info.get('sha256'))
+                if fc_entry['verified']:
+                    fc_entry['evidence_ids'] = fc_ids
+
+            idea_index_entries = []
+            for card in exported_cards:
+                cid = card.get('idea_id')
+                ver = card.get('version')
+                rel_p = (
+                    _safe_file_digest(tpath / 'ideas' / cid / f'v{ver:03d}.json')
+                    if isinstance(cid, str) and isinstance(ver, int) and not isinstance(ver, bool)
+                    else None
+                )
+                idea_index_entries.append(
+                    {
+                        'idea_id': cid,
+                        'version': ver,
+                        'path': rel_p['path'] if rel_p else None,
+                        'sha256': rel_p['sha256'] if rel_p else None,
+                        'content_sha256': content_digest(canonical_idea_content(card)),
+                        'verification_status': card.get('verification_status', 'unverified'),
+                    }
+                )
+
+            review_index_entries = []
+            for r in reviews:
+                rid = r.get('review_id')
+                rdig = _safe_file_digest(tpath / 'reviews' / f'{rid}.json') if isinstance(rid, str) and rid else None
+                review_index_entries.append(
+                    {
+                        'review_id': rid,
+                        'seq': r.get('seq'),
+                        'kind': r.get('kind'),
+                        'actor': r.get('actor'),
+                        'path': rdig['path'] if rdig else None,
+                        'sha256': rdig['sha256'] if rdig else None,
+                    }
+                )
+
+            bp_index_entries = []
+            for bp_id in sorted(exported_blueprints):
+                bp_meta = bp_meta_by_id.get(bp_id) or {}
+                file_entries = {}
+                for fname, fpath in exported_blueprints[bp_id].items():
+                    fdig = _safe_file_digest(fpath)
+                    if fdig is not None:
+                        file_entries[fname] = fdig
+                bp_index_entries.append(
+                    {
+                        'blueprint_id': bp_id,
+                        'version': bp_meta.get('version'),
+                        'verification_status': bp_meta.get('verification_status', 'unverified'),
+                        'source_idea_id': bp_meta.get('source_idea_id'),
+                        'source_version': bp_meta.get('source_version'),
+                        'core_mechanism_status': bp_meta.get('core_mechanism_status'),
+                        'bundle_dir': f'outputs/blueprints/{bp_id}',
+                        'files': file_entries,
+                    }
+                )
+
+            output_entries = {}
+            for name in ('IDEAS.json', 'IDEA.md', 'SEARCH_LOG.md'):
+                odig = _safe_file_digest(out_dir / name)
+                if odig is not None:
+                    output_entries[name] = odig
+
+            atomic_write_json(
+                ensure_within(out_dir / 'evidence_index.json', tpath),
+                {
+                    'schema': 'evidence-index-v1',
+                    'task_id': meta['task_id'],
+                    'evidence_generation': live_gen,
+                    'logging_enabled': bool(meta.get('logging_enabled', True)),
+                    'generated_at': utc_now(),
+                    'evidence_stats': ev['stats'],
+                    'integrity_errors': list(ev['integrity_errors']) + ([merge_error] if merge_error else []),
+                    'shards': shard_entries,
+                    'responses': response_entries,
+                    'ledger': ledger_entry,
+                    'full_context': fc_entry,
+                    'exported_ideas': idea_index_entries,
+                    'reviews': review_index_entries,
+                    'blueprints': bp_index_entries,
+                    'outputs': output_entries,
+                },
+            )
+
             # Render SUMMARY.md
             val_latest = read_json(tpath / 'validation' / 'latest-task.json', default=None) or read_json(
                 tpath / 'validation' / 'latest.json', default={}
@@ -1406,6 +1610,7 @@ class TaskStore:
                     'IDEA.md': str(out_dir / 'IDEA.md'),
                     'SEARCH_LOG.md': str(out_dir / 'SEARCH_LOG.md'),
                     'SUMMARY.md': str(out_dir / 'SUMMARY.md'),
+                    'evidence_index.json': str(out_dir / 'evidence_index.json'),
                 },
                 'blueprints': exported_blueprints,
                 'idea_count': len(exported_cards),
@@ -1515,10 +1720,11 @@ class TaskStore:
                 ),
                 'revise': (
                     f'1. Inspect critiques in `{tpath}/reviews/` and your own cards in `{tpath}/ideas/`.\n'
-                    f'2. Respond point-by-point to every critic: disregard objections resting solely on "no experimental '
-                    f'results yet" and avoid mechanically shrinking bold ideas into minor engineering tweaks; fix genuine '
-                    f'math, logic, or prior-work flaws substantively (`retain` / `revise` / `withdraw` — withdraw flawed cards rather than padding count).\n'
-                    f'3. Handle ONLY your own cards (`retain`/`withdraw` must preserve exact original card content) via `save-review --file <review.json>` (`"kind": "revision_response"`).'
+                    f'2. Respond point-by-point to every critic in `"responses": [{{"critic": "<critic_actor>", "response": "..."}}]` '
+                    f'(disregard objections resting solely on "no experimental results yet" and avoid mechanically shrinking '
+                    f'bold ideas into minor engineering tweaks; fix genuine math, logic, or prior-work flaws substantively via '
+                    f'`retain` / `revise` / `withdraw` — withdraw flawed cards rather than padding count).\n'
+                    f'3. Handle ALL your own active cards (`retain`/`withdraw` must preserve exact original card content) via `save-review --file <review.json>` (`"kind": "revision_response"`).'
                 ),
                 'select': (
                     f'1. Read `{refs_abs}/collaboration.md`, non-withdrawn cards in `{tpath}/ideas/`, '
@@ -1554,7 +1760,7 @@ class TaskStore:
             role_notes = {
                 'explore': 'Read `ideation.md` & `novelty-crosscheck.md`; pursue bold-yet-grounded claims across G01–G06 with >=3 fetched works.',
                 'critique': 'Read `collaboration.md`; critique peers only (never self-critique), treat unrun experiments tolerantly, flag real logic/overlap flaws.',
-                'revise': 'Read `collaboration.md`; respond point-by-point, keep bold sound claims, fix real flaws via retain/revise/withdraw on own cards only.',
+                'revise': 'Read `collaboration.md`; include point-by-point `responses[]` for every critic, keep bold sound claims, fix real flaws via retain/revise/withdraw on own cards only.',
                 'select': 'Read `collaboration.md`; critiques are evidence leads not votes, prioritize Novelty+Importance then Soundness, keep cards unchanged.',
                 'blueprint': 'Read `blueprint.md`; freeze exact source_idea_id@vNNN verbatim, write all 9 rigorous sections, label writer_additions explicitly.',
                 'custom': 'Focus strictly on the assigned question/verification and return concrete cited evidence.',

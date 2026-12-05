@@ -14,6 +14,8 @@ if str(CORE) not in sys.path:
 from insightpro_core.artifacts.store import TaskStore  # noqa: E402
 from insightpro_core.evidence.ledger import EvidenceLedger  # noqa: E402
 from insightpro_core.validation.validator import (  # noqa: E402
+    compute_collaboration_coverage,
+    submit_blueprint,
     submit_review,
     titles_match,
     validate_blueprint,
@@ -1771,6 +1773,380 @@ class ValidationTests(unittest.TestCase):
         self.assertFalse(r_rep['ok'])
         self.assertIn('SELECTED_WITHDRAWN_IDEA', {e['code'] for e in r_rep['errors']})
         self.assertFalse((race_dir / 'reviews' / 'race-sel.json').exists())
+
+    def test_p2_strict_collaboration_responses_and_cli(self):
+        import os
+        import subprocess
+        cli = ROOT / 'core' / 'insightpro_cli.py'
+        tdir, _ = self.store.init_task(question='Strict collaboration Q', mode='native_multi', primary_domain='dom')
+        l1 = EvidenceLedger.for_task(tdir, actor='a1')
+        l1.record_api_response(
+            method='GET',
+            url='https://insightpro-api.einsia.ai/api/v1/domains/dom/overview',
+            status=200,
+            raw_bytes=json.dumps({'ok': True, 'data': {'insights': [{'id': 'dom-I0001', 'kind': 'insight', 'unit': 'dom'}], 'problems': [{'id': 'dom-P0001', 'kind': 'problem', 'unit': 'dom'}]}}).encode('utf-8'),
+        )
+        l1.record_api_response(
+            method='POST',
+            url='https://insightpro-api.einsia.ai/api/v1/papers/batch',
+            status=200,
+            raw_bytes=json.dumps({'ok': True, 'data': {'papers': [{'paper_id': 101, 'title': 'Prior Work 1'}, {'paper_id': 102, 'title': 'Prior Work 2'}, {'paper_id': 103, 'title': 'Prior Work 3'}]}}).encode('utf-8'),
+        )
+        l1.register_evidence(source_type='web', title='w', url='https://api.openalex.org/works?search=collab', content={'papers': []}, verification_level='captured')
+
+        card_a1 = _make_card()
+        card_a2 = _make_card()
+        card_b = _make_card()
+        self.store.save_idea(tdir, card_a1, idea_id='idea-a1', actor='a1')
+        self.store.save_idea(tdir, card_a2, idea_id='idea-a2', actor='a1')
+        self.store.save_idea(tdir, card_b, idea_id='idea-b1', actor='a2')
+
+        # worker-brief for revise mentions responses[]
+        brief_res = self.store.build_worker_brief(tdir, actor='a1', role='revise')
+        self.assertIn('responses', brief_res['brief'])
+        ro_brief = self.store.build_worker_brief(tdir, actor='a1', role='revise', access_mode='return-only')
+        self.assertIn('responses', ro_brief['brief'])
+
+        # Mutual peer critiques
+        _, _, c1 = submit_review(
+            tdir,
+            {
+                'kind': 'critique',
+                'actor': 'a2',
+                'notes': [
+                    {'target_actor': 'a1', 'idea_ids': ['idea-a1', 'idea-a2'], 'assessment': 'Check stability', 'suggestion': 'Clarify'}
+                ],
+            },
+        )
+        self.assertTrue(c1['ok'], c1)
+        _, _, c2 = submit_review(
+            tdir,
+            {
+                'kind': 'critique',
+                'actor': 'c3',
+                'notes': [{'target_actor': 'a1', 'idea_ids': ['idea-a1'], 'assessment': 'Check bound', 'suggestion': 'Prove'}],
+            },
+        )
+        self.assertTrue(c2['ok'], c2)
+
+        # Premature strict selection fails on missing peer critique / undecided cards / missing responses
+        premature = validate_review(
+            tdir,
+            {'kind': 'selection', 'actor': 'selector-1', 'selected': [{'rank': 1, 'idea_id': 'idea-a1', 'reason': 'Early'}]},
+            strict_collaboration=True,
+        )
+        self.assertFalse(premature['ok'])
+        prem_codes = {e['code'] for e in premature['errors']}
+        self.assertTrue({'MISSING_PEER_CRITIQUE', 'UNDECIDED_OWN_CARDS', 'MISSING_CRITIC_RESPONSES'}.issubset(prem_codes))
+
+        # Cover idea-b1 with peer critique from a1
+        _, _, c3 = submit_review(
+            tdir,
+            {
+                'kind': 'critique',
+                'actor': 'a1',
+                'notes': [{'target_actor': 'a2', 'idea_ids': ['idea-b1'], 'assessment': 'Solid', 'suggestion': 'Clarify regime'}],
+            },
+        )
+        self.assertTrue(c3['ok'], c3)
+
+        # responses[] schema/logic error cases on validate_review
+        bad_nonlist = validate_review(
+            tdir,
+            {'kind': 'revision_response', 'actor': 'a1', 'responses': 'bad', 'decisions': [{'idea_id': 'idea-a1', 'action': 'retain', 'reason': 'ok', 'idea': card_a1}]},
+        )
+        self.assertIn('INVALID_RESPONSE_ITEM', {e['code'] for e in bad_nonlist['errors']})
+
+        bad_resp_items = validate_review(
+            tdir,
+            {
+                'kind': 'revision_response',
+                'actor': 'a1',
+                'responses': [
+                    'not-a-dict',
+                    {'critic': 'a2', 'response': '   '},
+                    {'critic': 'a2', 'response': 'Valid response to a2'},
+                    {'critic': 'a2', 'response': 'Duplicate critic a2'},
+                    {'critic': 'a1', 'response': 'Responding to myself'},
+                ],
+                'decisions': [{'idea_id': 'idea-a1', 'action': 'retain', 'reason': 'ok', 'idea': card_a1}],
+            },
+            strict_collaboration=True,
+        )
+        resp_codes = {e['code'] for e in bad_resp_items['errors']}
+        self.assertTrue(
+            {'INVALID_RESPONSE_ITEM', 'EMPTY_CRITIC_RESPONSE', 'DUPLICATE_CRITIC_RESPONSE', 'SELF_RESPONSE', 'MISSING_CRITIC_RESPONSES', 'UNDECIDED_OWN_CARDS'}.issubset(
+                resp_codes
+            ),
+            resp_codes,
+        )
+
+        # Without strict_collaboration, missing critic responses warns rather than fails
+        warn_only = validate_review(
+            tdir,
+            {
+                'kind': 'revision_response',
+                'actor': 'a1',
+                'responses': [{'critic': 'a2', 'response': 'Addressed stability'}],
+                'decisions': [{'idea_id': 'idea-a1', 'action': 'retain', 'reason': 'Kept', 'idea': card_a1}],
+            },
+            strict_collaboration=False,
+        )
+        self.assertTrue(warn_only['ok'])
+        self.assertIn('MISSING_CRITIC_RESPONSES', {w['code'] for w in warn_only['warnings']})
+
+        # Split revision_response records: rev1 decides idea-a1 + answers a2 (strict fails single-review; non-strict saves),
+        # then rev2 decides idea-a2 + answers c3 WITH strict_collaboration=True!
+        _, _, split1 = submit_review(
+            tdir,
+            {
+                'kind': 'revision_response',
+                'actor': 'a1',
+                'responses': [{'critic': 'a2', 'response': 'Addressed stability'}],
+                'decisions': [{'idea_id': 'idea-a1', 'action': 'retain', 'reason': 'Kept a1', 'idea': card_a1}],
+            },
+        )
+        self.assertTrue(split1['ok'])
+        rev2_path = tdir / 'rev2.json'
+        rev2_path.write_text(
+            json.dumps(
+                {
+                    'kind': 'revision_response',
+                    'actor': 'a1',
+                    'responses': [{'critic': 'c3', 'response': 'Addressed bound question'}],
+                    'decisions': [{'idea_id': 'idea-a2', 'action': 'retain', 'reason': 'Kept a2', 'idea': card_a2}],
+                }
+            ),
+            encoding='utf-8',
+        )
+        cli_env = dict(os.environ, NO_PROXY='127.0.0.1,localhost', no_proxy='127.0.0.1,localhost')
+        save_strict = subprocess.run(
+            [sys.executable, str(cli), '--task-dir', str(tdir), 'save-review', '--file', str(rev2_path), '--strict-collaboration'],
+            capture_output=True,
+            text=True,
+            env=cli_env,
+        )
+        self.assertEqual(save_strict.returncode, 0, save_strict.stdout + save_strict.stderr)
+
+        # Save a real blueprint in this task so the CLI strict flag guard test proves the guard triggers on an existing ID!
+        real_bp = self._make_blueprint(source_idea_id='idea-a1', source_version=1, status='preserved')
+        self.store.save_blueprint(tdir, real_bp, blueprint_id='bp-existing', source_idea_id='idea-a1', source_version=1, actor='writer')
+
+        # CLI validate --strict-collaboration rejects single Idea / Blueprint / file targets AND empty flags with exit 2
+        for bad_args in (
+            ['validate', '--idea-id', 'idea-a1', '--strict-collaboration'],
+            ['validate', '--file', str(rev2_path), '--kind', 'idea', '--strict-collaboration'],
+            ['validate', '--blueprint-id', 'bp-existing', '--strict-collaboration'],
+            ['validate', '--idea-id', '', '--strict-collaboration'],
+        ):
+            r_bad = subprocess.run(
+                [sys.executable, str(cli), '--task-dir', str(tdir), *bad_args],
+                capture_output=True,
+                text=True,
+                env=cli_env,
+            )
+            self.assertEqual(r_bad.returncode, 2, (bad_args, r_bad.stdout, r_bad.stderr))
+            self.assertIn('strict-collaboration', r_bad.stdout + r_bad.stderr)
+
+        # Task-wide strict validate currently fails because a2 has not responded to a1 / selection missing
+        mid_task = validate_task(tdir, strict_collaboration=True)
+        self.assertFalse(mid_task['ok'])
+        mid_codes = {e['code'] for e in mid_task['errors']}
+        self.assertIn('UNDECIDED_OWN_CARDS', mid_codes)
+        self.assertIn('MISSING_CRITIC_RESPONSES', mid_codes)
+        self.assertIn('MISSING_SELECTION', mid_codes)
+
+        # Check CLI task-status returns collaboration_coverage
+        ts_res = subprocess.run(
+            [sys.executable, str(cli), '--task-dir', str(tdir), '--json', 'task-status'],
+            capture_output=True,
+            text=True,
+            env=cli_env,
+        )
+        self.assertEqual(ts_res.returncode, 0, ts_res.stderr)
+        ts_json = json.loads(ts_res.stdout)
+        self.assertIn('collaboration_coverage', ts_json)
+        self.assertFalse(ts_json['collaboration_coverage']['complete'])
+        self.assertEqual(ts_json['collaboration_coverage']['missing_critic_responses'], {'a2': ['a1']})
+
+        # Complete a2's revision_response (withdraw) + non-independent selector -> still fails strict
+        _, _, a2_rev = submit_review(
+            tdir,
+            {
+                'kind': 'revision_response',
+                'actor': 'a2',
+                'responses': [{'critic': 'a1', 'response': 'Withdrawn cleanly after overlap analysis'}],
+                'decisions': [{'idea_id': 'idea-b1', 'action': 'withdraw', 'reason': 'Overlaps prior work', 'idea': card_b}],
+            },
+            strict_collaboration=True,
+        )
+        self.assertTrue(a2_rev['ok'], a2_rev)
+        _, _, ind_sel = submit_review(
+            tdir,
+            {
+                'kind': 'selection',
+                'actor': 'selector-indep',
+                'selected': [
+                    {'rank': 1, 'idea_id': 'idea-a1', 'reason': 'Top ranked overall'},
+                    {'rank': 2, 'idea_id': 'idea-a2', 'reason': 'Runner up'},
+                ],
+            },
+            strict_collaboration=True,
+        )
+        self.assertTrue(ind_sel['ok'], ind_sel)
+
+        # Full validate --task-dir --strict-collaboration now passes with complete collaboration_coverage (including split rev1+rev2!)
+        final_val = subprocess.run(
+            [sys.executable, str(cli), '--task-dir', str(tdir), 'validate', '--strict-collaboration'],
+            capture_output=True,
+            text=True,
+            env=cli_env,
+        )
+        self.assertEqual(final_val.returncode, 0, final_val.stdout + final_val.stderr)
+        final_rep = json.loads(final_val.stdout)
+        self.assertTrue(final_rep['ok'])
+        self.assertTrue(final_rep['collaboration_coverage']['complete'])
+        self.assertTrue(final_rep['collaboration_coverage']['has_independent_selection'])
+
+        # Follow-up critique arriving AFTER earlier response + selection invalidates complete until answered + re-selected
+        submit_review(
+            tdir,
+            {'kind': 'critique', 'actor': 'c3', 'notes': [{'target_actor': 'a1', 'idea_ids': ['idea-a1'], 'assessment': 'Follow-up concern', 'suggestion': 'Check again'}]},
+        )
+        followup_task = validate_task(tdir, strict_collaboration=True)
+        self.assertFalse(followup_task['ok'])
+        self.assertIn('MISSING_CRITIC_RESPONSES', {e['code'] for e in followup_task['errors']})
+        self.assertFalse(followup_task['collaboration_coverage']['complete'])
+        self.assertFalse(followup_task['collaboration_coverage']['has_selection'])
+
+        # native_research mode: non-independent selector warns cleanly without strict, FAILS with SELECTOR_NOT_INDEPENDENT under strict
+        nr_dir, _ = self.store.init_task(question='Native research strict selector', mode='native_research', primary_domain='dom')
+        nl = EvidenceLedger.for_task(nr_dir, actor='solo')
+        nl.record_api_response(
+            method='GET',
+            url='https://insightpro-api.einsia.ai/api/v1/domains/dom/overview',
+            status=200,
+            raw_bytes=json.dumps({'ok': True, 'data': {'insights': [{'id': 'dom-I0001', 'kind': 'insight', 'unit': 'dom'}], 'problems': [{'id': 'dom-P0001', 'kind': 'problem', 'unit': 'dom'}]}}).encode('utf-8'),
+        )
+        nl.record_api_response(
+            method='POST',
+            url='https://insightpro-api.einsia.ai/api/v1/papers/batch',
+            status=200,
+            raw_bytes=json.dumps({'ok': True, 'data': {'papers': [{'paper_id': 101, 'title': 'Prior Work 1'}, {'paper_id': 102, 'title': 'Prior Work 2'}, {'paper_id': 103, 'title': 'Prior Work 3'}]}}).encode('utf-8'),
+        )
+        self.store.save_idea(nr_dir, card_a1, idea_id='nr-1', actor='solo')
+        self.store.save_review(nr_dir, {'kind': 'critique', 'actor': 'peer-c', 'notes': [{'idea_ids': ['nr-1'], 'assessment': 'ok', 'suggestion': 'ok'}]})
+        self.store.save_review(
+            nr_dir,
+            {
+                'kind': 'revision_response',
+                'actor': 'solo',
+                'responses': [{'critic': 'peer-c', 'response': 'Done'}],
+                'decisions': [{'idea_id': 'nr-1', 'action': 'retain', 'reason': 'ok', 'idea': card_a1}],
+            },
+        )
+        _, _, nr_sel = submit_review(nr_dir, {'kind': 'selection', 'actor': 'solo', 'selected': [{'rank': 1, 'idea_id': 'nr-1', 'reason': 'pick'}]})
+        self.assertTrue(nr_sel['ok'])
+        self.assertIn('SELECTOR_NOT_INDEPENDENT', {w['code'] for w in nr_sel['warnings']})
+        nr_strict = validate_task(nr_dir, strict_collaboration=True)
+        self.assertFalse(nr_strict['ok'])
+        self.assertIn('SELECTOR_NOT_INDEPENDENT', {e['code'] for e in nr_strict['errors']})
+
+        # Non-owner spoofed withdrawal in a separate non_multi task cannot satisfy collaboration_coverage
+        spoof_dir, _ = self.store.init_task(question='Spoof owner test', mode='native_research', primary_domain='dom')
+        self.store.save_idea(spoof_dir, card_a1, idea_id='sp-1', actor='real-owner')
+        self.store.save_review(
+            spoof_dir,
+            {'kind': 'revision_response', 'actor': 'impostor', 'decisions': [{'idea_id': 'sp-1', 'action': 'withdraw', 'reason': 'Fake', 'idea': card_a1}]},
+        )
+        cov_spoof = compute_collaboration_coverage(spoof_dir)
+        self.assertEqual(cov_spoof['undecided_ideas'], ['sp-1'])
+        self.assertEqual(cov_spoof['withdrawn_ideas_count'], 0)
+
+    def test_p2_evidence_index_and_blueprint_mechanisms_export(self):
+        self._seed_entries_and_papers(include_papers=True)
+        card = _make_card()
+        card['previous_work'][2] = {
+            'title': 'Prior Work 3',
+            'url': 'https://arxiv.org/abs/2601.00003',
+            'read_depth': 'excerpt',
+            'source_location': 'Section 2',
+            'overlap': 'o',
+            'difference': 'd',
+        }
+        self.store.save_idea(self.tdir, card, idea_id='exp-src', actor='main')
+        self.assertEqual(validate_idea(self.tdir, 'exp-src')['verification_status'], 'verified')
+
+        bp = self._make_blueprint(source_idea_id='exp-src', source_version=1, status='preserved')
+        _, _, bp_rep = submit_blueprint(self.tdir, bp, blueprint_id='bp-exp', actor='writer')
+        self.assertTrue(bp_rep['ok'], bp_rep)
+        self.assertEqual(bp_rep['verification_status'], 'verified')
+
+        # Verified full_domain_context.jsonl recorded via write_full_context
+        from insightpro_core import PUBLIC_API
+        from insightpro_core.utils import sha256_bytes, sha256_file
+        raw_fc = '{"kind":"insight","id":"dom-I0001","statement":"Ins"}\n'
+        self.ledger.write_full_context(
+            'dom',
+            raw_fc,
+            {'domain_id': 'dom', 'complete': True, 'sha256': sha256_bytes(raw_fc.encode('utf-8')), 'base_url': PUBLIC_API},
+        )
+        fc_path = self.tdir / 'evidence' / 'full_domain_context.jsonl'
+
+        exp = self.store.export_outputs(self.tdir)
+        self.assertIn('evidence_index.json', exp['files'])
+        ev_idx_path = Path(exp['files']['evidence_index.json'])
+        self.assertTrue(ev_idx_path.is_file())
+        ev_idx = json.loads(ev_idx_path.read_text(encoding='utf-8'))
+        self.assertEqual(ev_idx['schema'], 'evidence-index-v1')
+        self.assertTrue(ev_idx['shards'])
+        self.assertTrue(ev_idx['responses'])
+        self.assertEqual(ev_idx['ledger']['path'], 'evidence/ledger.jsonl')
+        self.assertTrue(ev_idx['full_context']['verified'])
+        self.assertEqual(ev_idx['exported_ideas'][0]['idea_id'], 'exp-src')
+        self.assertEqual(set(ev_idx['outputs']), {'IDEAS.json', 'IDEA.md', 'SEARCH_LOG.md'})
+
+        mech_path = Path(exp['blueprints']['bp-exp']['mechanisms.json'])
+        self.assertTrue(mech_path.is_file())
+        mech = json.loads(mech_path.read_text(encoding='utf-8'))
+        self.assertEqual(mech['schema'], 'blueprint-mechanisms-v1')
+        self.assertEqual(mech['blueprint_id'], 'bp-exp')
+        self.assertEqual(mech['verification_status'], 'verified')
+        self.assertEqual(mech['original_mechanism'], card['mechanism'])
+        self.assertIn('Section 4:', mech['elaboration_section'])
+        self.assertEqual(mech['evidence_index'], 'outputs/evidence_index.json')
+
+        rec = json.loads(Path(exp['blueprints']['bp-exp']['research_record.json']).read_text(encoding='utf-8'))
+        self.assertEqual(rec['evidence_index'], 'outputs/evidence_index.json')
+
+        bp_idx_row = ev_idx['blueprints'][0]
+        self.assertEqual(bp_idx_row['verification_status'], 'verified')
+        self.assertIn('mechanisms.json', bp_idx_row['files'])
+        self.assertEqual(bp_idx_row['files']['mechanisms.json']['sha256'], sha256_file(mech_path))
+
+        # Tampered or syntactically corrupt full_context must NEVER set full_context.verified=True
+        fc_path.write_text('{"tampered":true}\n', encoding='utf-8')
+        exp2 = self.store.export_outputs(self.tdir)
+        ev_idx2 = json.loads(Path(exp2['files']['evidence_index.json']).read_text(encoding='utf-8'))
+        self.assertFalse(ev_idx2['full_context']['verified'])
+
+        # Non-list `sections` draft exports safely without TypeError in mechanisms.json extraction
+        self.store.save_blueprint(
+            self.tdir,
+            {'title': 'Bad sections draft', 'source_idea_id': 'exp-src', 'source_version': 1, 'sections': 'raw-text', 'sources': [], 'core_mechanism_status': 'uncertain'},
+            blueprint_id='bp-nonlist',
+            source_idea_id='exp-src',
+            source_version=1,
+            actor='writer',
+        )
+        exp3 = self.store.export_outputs(self.tdir)
+        self.assertIn('bp-nonlist', exp3['blueprints'])
+        mech_nonlist = json.loads(Path(exp3['blueprints']['bp-nonlist']['mechanisms.json']).read_text(encoding='utf-8'))
+        self.assertIsNone(mech_nonlist['elaboration_section'])
+
+        # clean_task(evidence_only=True) removes evidence_index.json too
+        self.store.clean_task(self.tdir, evidence_only=True)
+        self.assertFalse(ev_idx_path.exists())
 
 
 if __name__ == '__main__':

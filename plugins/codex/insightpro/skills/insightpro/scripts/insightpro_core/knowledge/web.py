@@ -1,16 +1,21 @@
 """Public scholarly search, forward-citation lookup, and bounded source reading with ledger integration."""
 from html.parser import HTMLParser
 import json
+import math
 import os
 from pathlib import Path
+import posixpath
 import re
 import subprocess
 import tempfile
+import threading
 import time
-from urllib.error import HTTPError
-from urllib.parse import urlencode, urlsplit, urlunsplit
-from urllib.request import Request, urlopen
+from urllib.error import HTTPError, URLError
+from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
+from urllib.request import HTTPRedirectHandler, Request, build_opener, urlopen as _STDLIB_URLOPEN
 import xml.etree.ElementTree as ET
+
+urlopen = _STDLIB_URLOPEN
 
 from .. import CORE_VERSION
 from ..evidence.ledger import canonical_arxiv_id, canonical_doi
@@ -21,6 +26,7 @@ from ..utils import (
     ensure_within,
     locked_file,
     read_json,
+    redact_secrets,
     redact_value,
     sha256_bytes,
 )
@@ -171,49 +177,183 @@ def _prepare_request_url(url):
     return urlunsplit((parts.scheme.lower(), netloc, parts.path, parts.query, parts.fragment))
 
 
-def _wait_arxiv_throttle():
+def _should_skip_localhost_throttle(url):
+    if os.environ.get('INSIGHTPRO_FORCE_ARXIV_THROTTLE') == '1':
+        return False
+    if not url:
+        return False
+    host = (urlsplit(str(url)).hostname or '').strip('[]').lower()
+    return host in ('127.0.0.1', 'localhost', '::1')
+
+
+def _parse_positive_finite(raw, default):
+    try:
+        val = float(raw)
+    except (TypeError, ValueError):
+        return default
+    if not math.isfinite(val) or val < 0:
+        return default
+    return val
+
+
+def _wait_arxiv_throttle(url=None, *, max_wait=120.0):
+    """Reserve the next arXiv request slot under a tiny lock, then sleep outside the lock."""
+    if _should_skip_localhost_throttle(url):
+        return
     tdir = _throttle_dir()
-    stamp = ensure_within(tdir / 'arxiv_last_request.txt', tdir)
-    lock = ensure_within(tdir / 'arxiv_last_request.lock', tdir)
-    with locked_file(lock):
-        try:
-            last = float(stamp.read_text(encoding='utf-8').strip())
-            wait = 3.1 - (time.time() - last)
-            if wait > 0:
-                time.sleep(wait)
-        except (OSError, ValueError):
-            pass
-        yield_time = time.time()
-        atomic_write_text(stamp, f'{yield_time:.6f}\n')
+    slot_file = ensure_within(tdir / 'arxiv_slot.next', tdir)
+    lock = ensure_within(tdir / 'arxiv_slot.lock', tdir)
+    gap = _parse_positive_finite(os.environ.get('INSIGHTPRO_ARXIV_GAP_SECONDS', '3.5'), 3.5)
+    limit = _parse_positive_finite(max_wait, 120.0)
+    deadline = time.monotonic() + limit
+    waited = 0.0
+    slot = None
+    while True:
+        with locked_file(lock):
+            now = time.time()
+            nxt = _parse_positive_finite(
+                slot_file.read_text(encoding='utf-8').strip() if slot_file.is_file() else '0.0',
+                0.0,
+            )
+            if nxt - now <= limit or waited >= limit or time.monotonic() >= deadline:
+                slot = now if nxt - now > limit else max(now, nxt)
+                atomic_write_text(slot_file, f'{slot + gap:.6f}\n')
+                break
+        step = min(1.0, max(0.05, limit - waited, deadline - time.monotonic()))
+        time.sleep(step)
+        waited += step
+    wait = slot - time.time()
+    if wait > 0:
+        time.sleep(wait)
+
+
+def _strip_api_key_param(url):
+    parts = urlsplit(str(url or ''))
+    if not parts.query:
+        return str(url or '')
+    kept = [(k, v) for k, v in parse_qsl(parts.query, keep_blank_values=True) if k.lower() != 'api_key']
+    return urlunsplit((parts.scheme, parts.netloc, parts.path, urlencode(kept), parts.fragment))
+
+
+def _attach_provider_auth(req_url):
+    """Attach optional provider API credentials on the outbound wire URL only."""
+    oa_key = os.environ.get('OPENALEX_API_KEY', '').strip()
+    if not oa_key:
+        return req_url, ''
+    parts = urlsplit(req_url)
+    oa_parts = urlsplit(_prepare_request_url(_openalex_base()))
+    oa_origin = _origin_key(oa_parts)
+    oa_norm_path = posixpath.normpath(oa_parts.path or '/')
+    req_norm_path = posixpath.normpath(parts.path or '/')
+    path_matches = (
+        oa_norm_path in ('/', '')
+        or req_norm_path == oa_norm_path
+        or req_norm_path.startswith(oa_norm_path.rstrip('/') + '/')
+    )
+    if oa_origin is not None and _origin_key(parts) == oa_origin and path_matches:
+        query_items = parse_qsl(parts.query, keep_blank_values=True)
+        if not any(k.lower() == 'api_key' for k, _ in query_items):
+            query_items.append(('api_key', oa_key))
+            wire_url = urlunsplit((parts.scheme, parts.netloc, parts.path, urlencode(query_items), parts.fragment))
+            return wire_url, oa_key
+    return req_url, ''
+
+
+def _scrub_secret_text(value, secrets=()):
+    if value is None:
+        return ''
+    if isinstance(secrets, str):
+        secrets = (secrets,) if secrets else ()
+    cleaned = redact_secrets(str(value))
+    for sec in secrets:
+        if sec:
+            cleaned = cleaned.replace(sec, '[REDACTED]')
+    return cleaned
+
+
+def _scrub_exception_secrets(exc, secrets=()):
+    for attr in ('url', 'filename', 'msg'):
+        val = getattr(exc, attr, None)
+        if isinstance(val, str) and val:
+            setattr(exc, attr, _scrub_secret_text(val, secrets))
+    if isinstance(exc, URLError) and not isinstance(exc, HTTPError):
+        reason = getattr(exc, 'reason', None)
+        if isinstance(reason, str):
+            exc.reason = _scrub_secret_text(reason, secrets)
+    if getattr(exc, 'args', None):
+        exc.args = tuple(_scrub_secret_text(a, secrets) if isinstance(a, str) else a for a in exc.args)
+
+
+class _SafeRedirectHandler(HTTPRedirectHandler):
+    """Validate redirects cleanly, contain provider credentials to their origin/path, and throttle redirected arXiv hits."""
+
+    def __init__(self, *, arxiv_mode=False, throttled_urls=None, secrets=None):
+        super().__init__()
+        self.arxiv_mode = arxiv_mode
+        self.throttled_urls = throttled_urls if throttled_urls is not None else set()
+        self.secrets = secrets if secrets is not None else []
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        nxt = super().redirect_request(req, fp, code, msg, headers, newurl)
+        if nxt is None:
+            return None
+        clean_target = _strip_api_key_param(nxt.full_url)
+        _validate_public_url(clean_target)
+        prep_target = _prepare_request_url(clean_target)
+        wire_target, secret = _attach_provider_auth(prep_target)
+        if secret and secret not in self.secrets:
+            self.secrets.append(secret)
+        if (self.arxiv_mode or _is_arxiv_url(prep_target)) and not _should_skip_localhost_throttle(prep_target):
+            if prep_target not in self.throttled_urls:
+                _wait_arxiv_throttle(url=wire_target)
+                self.throttled_urls.add(prep_target)
+        return Request(
+            wire_target,
+            data=nxt.data,
+            headers=dict(nxt.header_items()),
+            origin_req_host=nxt.origin_req_host,
+            unverifiable=nxt.unverifiable,
+            method=nxt.get_method(),
+        )
 
 
 def _is_arxiv_url(url):
     parts = urlsplit(str(url or ''))
     if 'arxiv' in parts.path.lower() or 'arxiv.org' in (parts.hostname or '').lower():
         return True
-    arx_parts = urlsplit(_arxiv_base())
-    return bool(arx_parts.netloc and (parts.scheme.lower(), parts.netloc.lower()) == (arx_parts.scheme.lower(), arx_parts.netloc.lower()) and parts.path.startswith(arx_parts.path))
+    arx_parts = urlsplit(_prepare_request_url(_arxiv_base()))
+    return bool(arx_parts.netloc and _origin_key(parts) == _origin_key(arx_parts) and parts.path.startswith(arx_parts.path))
 
 
 def download_source(url, *, ledger=None, source_type='web', title=None, timeout=60, is_arxiv=False):
     """Download an HTTPS source (<= 12 MB) enforcing HTTPS-or-override policy and per-provider throttling."""
     _validate_public_url(url)
     req_url = _prepare_request_url(url)
+    wire_url, attached_secret = _attach_provider_auth(req_url)
+    secrets = [attached_secret] if attached_secret else []
     ua = f'InsightPro-research/{CORE_VERSION} (source verification)'
     last_exc = None
     arxiv_mode = is_arxiv or source_type == 'arxiv' or _is_arxiv_url(url)
 
     for attempt in range(1, 4):
+        throttled = set()
         if arxiv_mode:
-            _wait_arxiv_throttle()
+            _wait_arxiv_throttle(url=wire_url)
+            throttled.add(req_url)
+        opener = build_opener(_SafeRedirectHandler(arxiv_mode=arxiv_mode, throttled_urls=throttled, secrets=secrets))
         try:
-            with urlopen(Request(req_url, headers={'User-Agent': ua}), timeout=timeout) as resp:
+            req = Request(wire_url, headers={'User-Agent': ua})
+            open_cm = opener.open(req, timeout=timeout) if urlopen is _STDLIB_URLOPEN else urlopen(req, timeout=timeout)
+            with open_cm as resp:
                 raw = resp.read(MAX_BYTES + 1)
+                for sec in secrets:
+                    if sec:
+                        raw = raw.replace(sec.encode('utf-8'), b'[REDACTED]')
                 meta = {
-                    'url': url,
+                    'url': _scrub_secret_text(url, secrets),
                     'status': getattr(resp, 'status', 200),
                     'bytes': len(raw),
-                    'final_url': resp.geturl() or url,
+                    'final_url': _scrub_secret_text(_strip_api_key_param(resp.geturl() or url), secrets),
                     'content_type': resp.headers.get('Content-Type', ''),
                 }
             if len(raw) > MAX_BYTES:
@@ -226,6 +366,8 @@ def download_source(url, *, ledger=None, source_type='web', title=None, timeout=
                     exc.close()
             except Exception:
                 pass
+            _scrub_exception_secrets(exc, secrets)
+            err_msg = _scrub_secret_text(f'{type(exc).__name__}: {exc}', secrets)
             last_exc = exc
             non_retryable = isinstance(exc, UnsafeUrlError) or (
                 isinstance(exc, HTTPError) and exc.code not in (429, 500, 502, 503, 504)
@@ -234,14 +376,16 @@ def download_source(url, *, ledger=None, source_type='web', title=None, timeout=
                 if ledger and ledger.enabled:
                     ledger.register_evidence(
                         source_type=source_type,
-                        title=title or url,
-                        url=url,
+                        title=_scrub_secret_text(title or url, secrets),
+                        url=_scrub_secret_text(url, secrets),
                         verification_level='unverifiable',
                         outcome='download_error',
-                        metadata={'error': f'{type(exc).__name__}: {exc}', 'attempts': attempt},
+                        metadata={'error': err_msg, 'attempts': attempt},
                     )
+                if any(sec and sec in repr(exc) for sec in secrets):
+                    raise OSError(err_msg) from None
                 raise
-            sleep_sec = max(3.1, attempt * 2) if arxiv_mode else (attempt * 2)
+            sleep_sec = max(3.5, attempt * 2) if arxiv_mode else (attempt * 2)
             time.sleep(sleep_sec)
     raise last_exc  # pragma: no cover
 

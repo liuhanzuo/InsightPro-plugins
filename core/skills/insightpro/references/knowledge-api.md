@@ -32,10 +32,13 @@ counts remain identical).
 2. **Balance high-support overview with targeted depth.** Sort by `paper_count` first to map core
    regularities and bottlenecks, then run `semantic --domain` and lower-support `search` queries (using
    `--fields` when targeting specific attributes) so newer or niche insights are not overlooked.
-3. **arXiv search & citation-lag craft.** `web-search --source arxiv` joins words with `AND` by default,
-   so long queries often match zero papers; use 2–4 specific terms or explicit `abs:"..." AND abs:"..."`.
-   Because `web-citing` lags recent preprints by weeks, fall back to `web-search --source arxiv --sort date`
-   on key paper claims whenever forward citations return empty.
+3. **arXiv search, reserve-slot throttling & citation-lag craft.** `web-search --source arxiv` joins words with
+   `AND` by default, so long queries often match zero papers; use 2–4 specific terms or explicit
+   `abs:"..." AND abs:"..."`. Concurrent arXiv queries coordinate across actors/processes via a shared
+   reserve-slot throttle (`3.5s` default gap). Optionally set `OPENALEX_API_KEY` for OpenAlex rate limits
+   (attached outbound only and never written to snapshots, logs, or error traces). Because `web-citing`
+   lags recent preprints by weeks, fall back to `web-search --source arxiv --sort date` on key paper claims
+   whenever forward citations return empty.
 4. **Full knowledge mode (`--knowledge-mode full`).** When running in full-domain mode, use
    `domain-context <domain_id>` to capture `evidence/full_domain_context.jsonl` and read every entry in
    manageable chunks—never treat download completion as reading.

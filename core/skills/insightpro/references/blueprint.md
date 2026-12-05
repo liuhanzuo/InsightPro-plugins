@@ -89,6 +89,7 @@ claims from API cards or truncated snippets—Core L2 enforces depth truthfulnes
   python3 insightpro_cli.py --task-dir <abs_dir> export
   ```
 - **Deterministic outputs**: `export` bundles `RESEARCH_BLUEPRINT.json`, `RESEARCH_BLUEPRINT.md`,
-  verbatim frozen `IDEA_CARD.json`, and `research_record.json` under `outputs/blueprints/<bp_id>/`, plus
-  an index line in `outputs/SUMMARY.md`. Passing `validate` checks structural/evidence binding only—not
+  verbatim frozen `IDEA_CARD.json`, `research_record.json`, and `mechanisms.json` (linking to
+  `outputs/evidence_index.json`) under `outputs/blueprints/<bp_id>/`, plus an index line in
+  `outputs/SUMMARY.md`. Passing `validate` checks structural/evidence binding only—not
   mathematical proof or scientific validity of Blueprint prose.

@@ -943,19 +943,26 @@ def extract_verified_evidence(task_dir, expected_base_url=None):
 
     # Require hash-verified receipt + backing file before certifying full_context evidence or indexing entries.
     verified_full_context_ids = set()
+    full_context_file = None
     full_ctx = task_path / 'evidence' / 'full_domain_context.jsonl'
     if full_ctx.exists():
         try:
             ensure_within(full_ctx, task_path)
             if not full_ctx.is_file():
                 raise ValueError('full_domain_context.jsonl must be a regular file')
-            actual_ctx_sha = sha256_file(full_ctx)
+            raw_ctx_bytes = full_ctx.read_bytes()
+            actual_ctx_sha = sha256_bytes(raw_ctx_bytes)
+            full_context_file = {
+                'path': 'evidence/full_domain_context.jsonl',
+                'bytes': len(raw_ctx_bytes),
+                'sha256': actual_ctx_sha,
+            }
             exp_origin = (
                 (urlsplit(expected_base_url).scheme.lower(), urlsplit(expected_base_url).netloc.lower())
                 if expected_base_url
                 else None
             )
-            matching_manifests = []
+            matching = []
             for ev_id, rec, m in full_context_candidates:
                 m_base = m.get('base_url') or ''
                 m_parts = _safe_http_urlsplit(m_base) if m_base else None
@@ -965,22 +972,25 @@ def extract_verified_evidence(task_dir, expected_base_url=None):
                     and m.get('complete') is True
                     and (not exp_origin or m_origin == exp_origin)
                 ):
-                    verified_records_by_id[ev_id] = rec
-                    verified_payloads_by_id[ev_id] = m
-                    verified_full_context_ids.add(ev_id)
-                    matching_manifests.append(m)
-            if not matching_manifests:
+                    matching.append((ev_id, rec, m))
+            if not matching:
                 integrity_errors.append(
                     'UNVERIFIED_FULL_CONTEXT: full_domain_context.jsonl lacks a matching hash-verified full_context receipt'
                 )
             else:
-                for line in full_ctx.read_text(encoding='utf-8').splitlines():
+                parsed_entries = {}
+                for line in raw_ctx_bytes.decode('utf-8').splitlines():
                     if not line.strip():
                         continue
                     row = json.loads(line)
                     if isinstance(row, dict) and isinstance(row.get('id'), str) and row.get('kind') in ('insight', 'problem'):
-                        entries_by_id[row['id']] = row
-        except (OSError, ValueError) as exc:
+                        parsed_entries[row['id']] = row
+                entries_by_id.update(parsed_entries)
+                for ev_id, rec, m in matching:
+                    verified_records_by_id[ev_id] = rec
+                    verified_payloads_by_id[ev_id] = m
+                    verified_full_context_ids.add(ev_id)
+        except (OSError, UnicodeDecodeError, ValueError) as exc:
             integrity_errors.append(f'FULL_CONTEXT_READ_ERROR: {exc}')
 
     for pid_str, node in papers_by_id.items():
@@ -1008,6 +1018,7 @@ def extract_verified_evidence(task_dir, expected_base_url=None):
         'verified_records_by_id': verified_records_by_id,
         'verified_payloads_by_id': verified_payloads_by_id,
         'verified_full_context_ids': verified_full_context_ids,
+        'full_context_file': full_context_file,
         'entries_by_id': entries_by_id,
         'papers_by_id': papers_by_id,
         'papers_by_arxiv': papers_by_arxiv,

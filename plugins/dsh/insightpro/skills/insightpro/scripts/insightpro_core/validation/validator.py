@@ -1147,18 +1147,223 @@ def validate_idea(
     )
 
 
-def _chronological_state_before(store, tpath, all_reviews, up_to_seq=None):
+def _chronological_state_before(store, tpath, all_reviews, up_to_seq=None, *, card_owners=None):
     """Compute withdrawn IDs up to strictly before `up_to_seq`."""
     withdrawn = set()
     for prior in all_reviews:
-        p_seq = int(prior.get('seq') or 0)
-        if up_to_seq is not None and p_seq >= up_to_seq:
-            break
+        if not isinstance(prior, dict):
+            continue
+        p_seq = _safe_review_seq(prior)
+        if up_to_seq is not None and (p_seq is None or p_seq >= up_to_seq):
+            continue
         if prior.get('kind') == 'revision_response':
+            raw_actor = prior.get('actor')
+            ractor = raw_actor.strip() if isinstance(raw_actor, str) and raw_actor.strip() else None
             for dec in prior.get('decisions') or []:
-                if isinstance(dec, dict) and dec.get('action') == 'withdraw':
-                    withdrawn.add(dec.get('idea_id'))
+                if not isinstance(dec, dict) or dec.get('action') != 'withdraw':
+                    continue
+                cid = dec.get('idea_id')
+                owner = card_owners.get(cid) if isinstance(card_owners, dict) else None
+                if owner and ractor and owner != ractor:
+                    continue
+                withdrawn.add(cid)
     return withdrawn
+
+
+def _safe_review_seq(review):
+    seq = review.get('seq') if isinstance(review, dict) else None
+    return seq if isinstance(seq, int) and not isinstance(seq, bool) else None
+
+
+def _resolve_card_owners(existing_ideas, ownership):
+    return {
+        cid: (ownership.get(cid) or {}).get('owner')
+        or (c.get('provenance') or {}).get('origin_actor')
+        or (c.get('provenance') or {}).get('actor')
+        for cid, c in existing_ideas.items()
+    }
+
+
+def _active_idea_authors(existing_ideas, ownership, card_owners, withdrawn_ids):
+    idea_authors = set()
+    for cid in existing_ideas:
+        if cid in withdrawn_ids:
+            continue
+        authors_for_cid = (ownership.get(cid) or {}).get('all_authors')
+        if authors_for_cid:
+            idea_authors.update(authors_for_cid)
+        elif card_owners.get(cid):
+            idea_authors.add(card_owners[cid])
+    return idea_authors
+
+
+def _decision_covered_version(dec, action):
+    if action == 'revise':
+        rv = dec.get('resulting_version')
+        if isinstance(rv, int) and not isinstance(rv, bool):
+            return rv
+    tv = dec.get('target_version')
+    return tv if isinstance(tv, int) and not isinstance(tv, bool) else None
+
+
+def compute_collaboration_coverage(task_dir, *, store=None, ideas=None, ownership=None, reviews=None, up_to_seq=None):
+    """Inspect peer critique, chronological critic responses, latest-version decisions, and independent selection."""
+    tpath = Path(task_dir).resolve()
+    store = store or TaskStore()
+    ideas = store.list_ideas(tpath) if ideas is None else ideas
+    ownership = store.list_idea_ownership(tpath) if ownership is None else ownership
+    reviews = store.list_reviews(tpath) if reviews is None else reviews
+
+    existing_ideas = {c['idea_id']: c for c in ideas if isinstance(c, dict) and c.get('idea_id')}
+    card_owners = _resolve_card_owners(existing_ideas, ownership)
+    owned_ideas_by_actor = {}
+    for cid in sorted(existing_ideas):
+        owner = card_owners.get(cid)
+        if owner:
+            owned_ideas_by_actor.setdefault(owner, []).append(cid)
+
+    peer_critics_by_idea = {cid: set() for cid in existing_ideas}
+    pending_critics_by_owner = {}
+    decided_version_by_idea = {}
+    withdrawn_ideas = set()
+    selection_reviews = []
+    independent_selection_reviews = []
+    latest_selection_is_current = False
+    latest_selection_is_independent = False
+
+    for rev in reviews:
+        if not isinstance(rev, dict):
+            continue
+        r_seq = _safe_review_seq(rev)
+        if up_to_seq is not None and (r_seq is None or r_seq >= up_to_seq):
+            continue
+        rkind = rev.get('kind')
+        raw_actor = rev.get('actor')
+        ractor = raw_actor.strip() if isinstance(raw_actor, str) and raw_actor.strip() else None
+
+        if rkind == 'critique':
+            new_peer_critique = False
+            for note in rev.get('notes') or []:
+                if not isinstance(note, dict):
+                    continue
+                for cid in note.get('idea_ids') or []:
+                    if cid not in existing_ideas:
+                        continue
+                    owner = card_owners.get(cid)
+                    if ractor and ractor != owner:
+                        peer_critics_by_idea[cid].add(ractor)
+                        new_peer_critique = True
+                        if owner:
+                            pending_critics_by_owner.setdefault(owner, set()).add(ractor)
+            if new_peer_critique:
+                latest_selection_is_current = False
+                latest_selection_is_independent = False
+
+        elif rkind == 'revision_response':
+            changed_state = False
+            for dec in rev.get('decisions') or []:
+                if not isinstance(dec, dict):
+                    continue
+                cid = dec.get('idea_id')
+                action = dec.get('action')
+                owner = card_owners.get(cid)
+                if (
+                    cid in existing_ideas
+                    and action in ('retain', 'revise', 'withdraw')
+                    and (not owner or not ractor or ractor == owner)
+                ):
+                    changed_state = True
+                    if action == 'withdraw':
+                        withdrawn_ideas.add(cid)
+                        decided_version_by_idea[cid] = existing_ideas[cid].get('version')
+                    elif cid not in withdrawn_ideas:
+                        cov_ver = _decision_covered_version(dec, action)
+                        if cov_ver is not None:
+                            decided_version_by_idea[cid] = cov_ver
+                        elif existing_ideas[cid].get('version') is None:
+                            decided_version_by_idea[cid] = None
+            if ractor:
+                pending_set = pending_critics_by_owner.setdefault(ractor, set())
+                for item in rev.get('responses') or []:
+                    if not isinstance(item, dict):
+                        continue
+                    critic_name = item.get('critic')
+                    resp_text = item.get('response')
+                    if (
+                        isinstance(critic_name, str)
+                        and critic_name.strip()
+                        and isinstance(resp_text, str)
+                        and resp_text.strip()
+                        and critic_name.strip() != ractor
+                    ):
+                        pending_set.discard(critic_name.strip())
+            if changed_state:
+                latest_selection_is_current = False
+                latest_selection_is_independent = False
+
+        elif rkind == 'selection':
+            selection_reviews.append(rev)
+            active_authors = _active_idea_authors(existing_ideas, ownership, card_owners, withdrawn_ideas)
+            sel_ids = [row.get('idea_id') for row in (rev.get('selected') or []) if isinstance(row, dict)]
+            picks_valid_active = bool(sel_ids) and all(cid in existing_ideas and cid not in withdrawn_ideas for cid in sel_ids)
+            is_indep = bool(ractor and ractor not in active_authors)
+            latest_selection_is_current = picks_valid_active
+            latest_selection_is_independent = picks_valid_active and is_indep
+            if is_indep:
+                independent_selection_reviews.append(rev)
+
+    # Check if latest selection also covers all surviving non-withdrawn cards / authors cleanly
+    if latest_selection_is_current and selection_reviews:
+        last_sel = selection_reviews[-1]
+        active_ideas = {cid for cid in existing_ideas if cid not in withdrawn_ideas}
+        sel_ids = [row.get('idea_id') for row in (last_sel.get('selected') or []) if isinstance(row, dict)]
+        if not active_ideas or not all(cid in active_ideas for cid in sel_ids):
+            latest_selection_is_current = False
+            latest_selection_is_independent = False
+
+    ideas_missing_peer_critique = sorted(cid for cid, critics in peer_critics_by_idea.items() if not critics)
+    undecided_ideas = sorted(
+        cid
+        for cid, card in existing_ideas.items()
+        if cid not in withdrawn_ideas
+        and (cid not in decided_version_by_idea or decided_version_by_idea[cid] != card.get('version'))
+    )
+    missing_critic_responses = {
+        owner: sorted(critics) for owner, critics in sorted(pending_critics_by_owner.items()) if critics
+    }
+
+    active_ideas_count = len(existing_ideas) - len(withdrawn_ideas)
+    has_selection = bool(selection_reviews) and latest_selection_is_current
+    has_independent_selection = latest_selection_is_current and latest_selection_is_independent
+    complete = (
+        active_ideas_count > 0
+        and not ideas_missing_peer_critique
+        and not undecided_ideas
+        and not missing_critic_responses
+        and has_selection
+        and has_independent_selection
+    )
+    return {
+        'complete': complete,
+        'idea_count': len(existing_ideas),
+        'active_ideas_count': active_ideas_count,
+        'withdrawn_ideas_count': len(withdrawn_ideas),
+        'author_actors': sorted(owned_ideas_by_actor),
+        'critique_actors': sorted({c for s in peer_critics_by_idea.values() for c in s}),
+        'selection_actors': sorted(
+            {
+                str(r.get('actor')).strip()
+                for r in selection_reviews
+                if isinstance(r.get('actor'), str) and r.get('actor').strip()
+            }
+        ),
+        'owned_ideas_by_actor': owned_ideas_by_actor,
+        'ideas_missing_peer_critique': ideas_missing_peer_critique,
+        'undecided_ideas': undecided_ideas,
+        'missing_critic_responses': missing_critic_responses,
+        'has_selection': has_selection,
+        'has_independent_selection': has_independent_selection,
+    }
 
 
 def validate_review(
@@ -1168,6 +1373,9 @@ def validate_review(
     require_web_crosscheck=False,
     require_insightpro_evidence=True,
     min_fetched_works=0,
+    strict_collaboration=False,
+    _enforce_ownership_only=False,
+    _reviews_override=None,
     _meta=None,
     _ev=None,
 ):
@@ -1176,7 +1384,7 @@ def validate_review(
     tpath = Path(task_dir).resolve()
     meta = _meta or store.load_task(tpath)
     ev = _ev or extract_verified_evidence(tpath, expected_base_url=meta.get('api_base_url'))
-    all_reviews = store.list_reviews(tpath)
+    all_reviews = store.list_reviews(tpath) if _reviews_override is None else _reviews_override
     min_fetched_works = max(0, int(min_fetched_works or 0))
 
     if isinstance(review_or_id, dict):
@@ -1223,14 +1431,10 @@ def validate_review(
 
     existing_ideas = {c['idea_id']: c for c in store.list_ideas(tpath)}
     ownership = store.list_idea_ownership(tpath)
-    card_owners = {
-        cid: (ownership.get(cid) or {}).get('owner')
-        or (c.get('provenance') or {}).get('origin_actor')
-        or (c.get('provenance') or {}).get('actor')
-        for cid, c in existing_ideas.items()
-    }
+    card_owners = _resolve_card_owners(existing_ideas, ownership)
     is_multi = (meta.get('requested_mode') or meta.get('mode')) == 'native_multi'
-    withdrawn_before = _chronological_state_before(store, tpath, all_reviews, up_to_seq=rev_seq)
+    enforce_collab = is_multi or bool(strict_collaboration) or bool(_enforce_ownership_only)
+    withdrawn_before = _chronological_state_before(store, tpath, all_reviews, up_to_seq=rev_seq, card_owners=card_owners)
 
     if kind == 'critique':
         notes = rev.get('notes')
@@ -1266,7 +1470,7 @@ def validate_review(
                                 )
                             )
                         if owner and actor_str and owner == actor_str:
-                            target_list = errors if is_multi else warnings
+                            target_list = errors if enforce_collab else warnings
                             target_list.append(
                                 _issue(
                                     'L1',
@@ -1286,11 +1490,105 @@ def validate_review(
                     )
 
     elif kind == 'revision_response':
+        raw_responses = rev.get('responses')
+        responded_critics = set()
+        if raw_responses is not None:
+            if not isinstance(raw_responses, list):
+                errors.append(
+                    _issue(
+                        'L1',
+                        'INVALID_RESPONSE_ITEM',
+                        '"responses" must be a list of {"critic": ..., "response": ...} objects',
+                        'responses',
+                    )
+                )
+            else:
+                for idx, item in enumerate(raw_responses, 1):
+                    if not isinstance(item, dict):
+                        errors.append(
+                            _issue('L1', 'INVALID_RESPONSE_ITEM', f'responses[{idx}] must be an object', f'responses[{idx}]')
+                        )
+                        continue
+                    critic = item.get('critic')
+                    resp_text = item.get('response')
+                    if not isinstance(critic, str) or not critic.strip() or _is_empty(resp_text):
+                        errors.append(
+                            _issue(
+                                'L1',
+                                'EMPTY_CRITIC_RESPONSE',
+                                f'responses[{idx}] requires non-empty "critic" and "response"',
+                                f'responses[{idx}]',
+                            )
+                        )
+                        continue
+                    critic_key = critic.strip()
+                    if critic_key in responded_critics:
+                        errors.append(
+                            _issue(
+                                'L1',
+                                'DUPLICATE_CRITIC_RESPONSE',
+                                f'Duplicate response entry for critic {critic_key!r}',
+                                f'responses[{idx}].critic',
+                            )
+                        )
+                    responded_critics.add(critic_key)
+                    if actor_str and critic_key == actor_str:
+                        target_list = errors if enforce_collab else warnings
+                        target_list.append(
+                            _issue(
+                                'L1',
+                                'SELF_RESPONSE',
+                                f'revision_response actor {actor_str!r} responded to self as critic {critic_key!r}',
+                                f'responses[{idx}].critic',
+                            )
+                        )
+
+        pending_critics = set()
+        decided_own_versions = {}
+        if actor_str:
+            for prev in all_reviews:
+                if not isinstance(prev, dict):
+                    continue
+                p_seq = _safe_review_seq(prev)
+                if rev_seq is not None and (p_seq is None or p_seq >= rev_seq):
+                    continue
+                p_kind = prev.get('kind')
+                raw_p_actor = prev.get('actor')
+                p_actor = raw_p_actor.strip() if isinstance(raw_p_actor, str) and raw_p_actor.strip() else None
+                if p_kind == 'critique' and p_actor and p_actor != actor_str:
+                    for note in prev.get('notes') or []:
+                        if isinstance(note, dict) and any(card_owners.get(cid) == actor_str for cid in (note.get('idea_ids') or [])):
+                            pending_critics.add(p_actor)
+                elif p_kind == 'revision_response' and p_actor == actor_str:
+                    for dec in prev.get('decisions') or []:
+                        if isinstance(dec, dict) and isinstance(dec.get('idea_id'), str):
+                            d_action = dec.get('action')
+                            if d_action in ('retain', 'revise', 'withdraw'):
+                                decided_own_versions[dec['idea_id']] = _decision_covered_version(dec, d_action)
+                    for prev_item in prev.get('responses') or []:
+                        if isinstance(prev_item, dict):
+                            pc = prev_item.get('critic')
+                            pr = prev_item.get('response')
+                            if isinstance(pc, str) and pc.strip() and isinstance(pr, str) and pr.strip():
+                                pending_critics.discard(pc.strip())
+
+        missing_critics = sorted(pending_critics - responded_critics)
+        if missing_critics:
+            target_list = errors if strict_collaboration else warnings
+            target_list.append(
+                _issue(
+                    'L1',
+                    'MISSING_CRITIC_RESPONSES',
+                    f'revision_response by {actor_str!r} is missing responses[] entries for critic(s): {missing_critics}',
+                    'responses',
+                )
+            )
+
         decisions = rev.get('decisions')
+        seen_dec = set()
         if not isinstance(decisions, list) or not decisions:
             errors.append(_issue('L1', 'MISSING_DECISIONS', 'revision_response requires non-empty "decisions"', 'decisions'))
         else:
-            seen_dec = set()
             for idx, dec in enumerate(decisions, 1):
                 if not isinstance(dec, dict):
                     errors.append(_issue('L1', 'INVALID_DECISION', f'decisions[{idx}] must be an object', f'decisions[{idx}]'))
@@ -1310,7 +1608,7 @@ def validate_review(
                     continue
                 owner = card_owners.get(cid)
                 if owner and actor_str and owner != actor_str:
-                    target_list = errors if is_multi else warnings
+                    target_list = errors if enforce_collab else warnings
                     target_list.append(
                         _issue(
                             'L1',
@@ -1339,6 +1637,21 @@ def validate_review(
                     continue
 
                 if action in ('retain', 'withdraw'):
+                    if strict_collaboration and isinstance(target_ver, int) and not isinstance(target_ver, bool):
+                        latest_ver = existing_ideas[cid].get('version')
+                        if isinstance(latest_ver, int) and target_ver < latest_ver:
+                            errors.append(
+                                _issue(
+                                    'L1',
+                                    'STALE_TARGET_VERSION',
+                                    f'"{action}" decision for {cid} targets superseded v{target_ver} while v{latest_ver} exists',
+                                    f'decisions[{idx}].target_version',
+                                )
+                            )
+                    if not owner or not actor_str or owner == actor_str:
+                        decided_own_versions[cid] = (
+                            target_ver if isinstance(target_ver, int) and not isinstance(target_ver, bool) else existing_ideas[cid].get('version')
+                        )
                     if canonical_idea_content(idea_obj) != canonical_idea_content(baseline_card):
                         errors.append(
                             _issue(
@@ -1350,6 +1663,10 @@ def validate_review(
                         )
                 elif action == 'revise':
                     res_ver = dec.get('resulting_version')
+                    if not owner or not actor_str or owner == actor_str:
+                        decided_own_versions[cid] = (
+                            res_ver if isinstance(res_ver, int) and not isinstance(res_ver, bool) else existing_ideas[cid].get('version')
+                        )
                     if isinstance(res_ver, int):
                         try:
                             stored_res = store.load_idea(tpath, cid, version=res_ver)
@@ -1382,19 +1699,28 @@ def validate_review(
                         warnings.append(
                             _issue(sub_warn['layer'], sub_warn['code'], f'revised {cid}: {sub_warn["message"]}', f'decisions[{idx}]')
                         )
+        if strict_collaboration and actor_str:
+            owned_active = {cid for cid, owner in card_owners.items() if owner == actor_str and cid not in withdrawn_before}
+            undecided_own = sorted(
+                cid
+                for cid in owned_active
+                if cid not in seen_dec
+                and (cid not in decided_own_versions or decided_own_versions[cid] != existing_ideas[cid].get('version'))
+            )
+            if undecided_own:
+                errors.append(
+                    _issue(
+                        'L1',
+                        'UNDECIDED_OWN_CARDS',
+                        f'revision_response by {actor_str!r} left own card(s) undecided: {undecided_own}',
+                        'decisions',
+                    )
+                )
 
     elif kind == 'selection':
-        idea_authors = set()
-        for cid in existing_ideas:
-            if cid in withdrawn_before:
-                continue
-            authors_for_cid = (ownership.get(cid) or {}).get('all_authors')
-            if authors_for_cid:
-                idea_authors.update(authors_for_cid)
-            elif card_owners.get(cid):
-                idea_authors.add(card_owners[cid])
+        idea_authors = _active_idea_authors(existing_ideas, ownership, card_owners, withdrawn_before)
         if actor_str and actor_str in idea_authors:
-            target_list = errors if is_multi else warnings
+            target_list = errors if enforce_collab else warnings
             target_list.append(
                 _issue(
                     'L2',
@@ -1403,6 +1729,42 @@ def validate_review(
                     'actor',
                 )
             )
+        if strict_collaboration:
+            cov_before = compute_collaboration_coverage(
+                tpath,
+                store=store,
+                ideas=list(existing_ideas.values()),
+                ownership=ownership,
+                reviews=all_reviews,
+                up_to_seq=rev_seq,
+            )
+            if cov_before['ideas_missing_peer_critique']:
+                errors.append(
+                    _issue(
+                        'L1',
+                        'MISSING_PEER_CRITIQUE',
+                        f'Cannot finalize strict selection before peer critiques cover: {cov_before["ideas_missing_peer_critique"]}',
+                        'selected',
+                    )
+                )
+            if cov_before['undecided_ideas']:
+                errors.append(
+                    _issue(
+                        'L1',
+                        'UNDECIDED_OWN_CARDS',
+                        f'Cannot finalize strict selection while cards lack revision decisions: {cov_before["undecided_ideas"]}',
+                        'selected',
+                    )
+                )
+            if cov_before['missing_critic_responses']:
+                errors.append(
+                    _issue(
+                        'L1',
+                        'MISSING_CRITIC_RESPONSES',
+                        f'Cannot finalize strict selection before authors respond to critics: {cov_before["missing_critic_responses"]}',
+                        'selected',
+                    )
+                )
         selected = rev.get('selected')
         if not isinstance(selected, list) or not selected:
             errors.append(_issue('L1', 'MISSING_SELECTION', 'selection requires non-empty "selected" list', 'selected'))
@@ -1482,6 +1844,7 @@ def submit_review(
     require_web_crosscheck=False,
     require_insightpro_evidence=True,
     min_fetched_works=0,
+    strict_collaboration=False,
 ):
     """Validate a review BEFORE persisting; create immutable new card versions on accepted revisions."""
     store = TaskStore()
@@ -1491,7 +1854,7 @@ def submit_review(
     live_gen = meta.get('evidence_generation', 1)
 
     if not isinstance(payload, dict):
-        rep = validate_review(tpath, payload, _meta=meta, _ev=ev)
+        rep = validate_review(tpath, payload, strict_collaboration=strict_collaboration, _meta=meta, _ev=ev)
         store.save_validation_report(tpath, rep, expected_generation=live_gen)
         return None, {'error': 'non_object_review'}, rep
 
@@ -1509,6 +1872,7 @@ def submit_review(
         require_web_crosscheck=require_web_crosscheck,
         require_insightpro_evidence=require_insightpro_evidence,
         min_fetched_works=min_fetched_works,
+        strict_collaboration=strict_collaboration,
         _meta=meta,
         _ev=ev,
     )
@@ -1547,24 +1911,33 @@ def submit_review(
         candidate['decisions'] = updated_decs
 
     def _pre_write_chronology(staged_payload, next_seq, existing_reviews):
-        if staged_payload.get('kind') == 'selection':
+        if strict_collaboration or staged_payload.get('kind') == 'selection':
+            check_rev = dict(staged_payload)
+            if not strict_collaboration:
+                check_rev = staged_payload
             live_withdrawn = _chronological_state_before(store, tpath, existing_reviews, up_to_seq=next_seq)
             sel_ids = [
                 row.get('idea_id')
                 for row in (staged_payload.get('selected') or [])
                 if isinstance(row, dict)
             ]
-            if any(cid in live_withdrawn for cid in sel_ids):
+            if strict_collaboration or any(cid in live_withdrawn for cid in sel_ids):
+                # Enforce pre-commit collaboration & chronology strictly against live locked reviews
+                candidate_check = dict(check_rev)
+                candidate_check.pop('seq', None)
                 fail_rep = validate_review(
                     tpath,
-                    staged_payload,
+                    candidate_check,
                     require_web_crosscheck=require_web_crosscheck,
                     require_insightpro_evidence=require_insightpro_evidence,
                     min_fetched_works=min_fetched_works,
+                    strict_collaboration=strict_collaboration,
+                    _reviews_override=existing_reviews,
                     _meta=meta,
                     _ev=ev,
                 )
-                raise _ReviewCommitRejected(fail_rep)
+                if not fail_rep['ok']:
+                    raise _ReviewCommitRejected(fail_rep)
 
     try:
         rev_path, saved_rev = store.save_review(
@@ -1584,6 +1957,7 @@ def submit_review(
         require_web_crosscheck=require_web_crosscheck,
         require_insightpro_evidence=require_insightpro_evidence,
         min_fetched_works=min_fetched_works,
+        strict_collaboration=strict_collaboration,
         _meta=meta,
         _ev=ev,
     )
@@ -2261,6 +2635,7 @@ def validate_task(
     require_web_crosscheck=False,
     require_insightpro_evidence=True,
     min_fetched_works=0,
+    strict_collaboration=False,
 ):
     """Validate an entire task directory (ledger + all latest ideas, reviews, and blueprints)."""
     store = TaskStore()
@@ -2269,6 +2644,7 @@ def validate_task(
     ev = extract_verified_evidence(tpath, expected_base_url=meta.get('api_base_url'))
 
     ideas = store.list_ideas(tpath)
+    ownership = store.list_idea_ownership(tpath)
     reviews = store.list_reviews(tpath)
     blueprints = store.list_blueprints(tpath)
     errors = []
@@ -2297,6 +2673,7 @@ def validate_task(
         errors.extend(rep['errors'])
         warnings.extend(rep['warnings'])
 
+    latest_sel_id = next((r.get('review_id') for r in reversed(reviews) if isinstance(r, dict) and r.get('kind') == 'selection'), None)
     for rev in reviews:
         rep = validate_review(
             tpath,
@@ -2304,12 +2681,69 @@ def validate_task(
             require_web_crosscheck=require_web_crosscheck,
             require_insightpro_evidence=require_insightpro_evidence,
             min_fetched_works=min_fetched_works,
+            strict_collaboration=(bool(strict_collaboration) and rev.get('kind') == 'selection' and rev.get('review_id') == latest_sel_id),
+            _enforce_ownership_only=strict_collaboration,
             _meta=meta,
             _ev=ev,
         )
         review_reports[rev['review_id']] = rep
         errors.extend(rep['errors'])
         warnings.extend(rep['warnings'])
+
+    cov = compute_collaboration_coverage(
+        tpath,
+        store=store,
+        ideas=ideas,
+        ownership=ownership,
+        reviews=reviews,
+    )
+    if strict_collaboration:
+        existing_codes = {e['code'] for e in errors}
+        if cov['ideas_missing_peer_critique'] and 'MISSING_PEER_CRITIQUE' not in existing_codes:
+            errors.append(
+                _issue(
+                    'L1',
+                    'MISSING_PEER_CRITIQUE',
+                    f'Strict collaboration requires peer critique on every card; missing: {cov["ideas_missing_peer_critique"]}',
+                    'reviews',
+                )
+            )
+        if cov['undecided_ideas'] and 'UNDECIDED_OWN_CARDS' not in existing_codes:
+            errors.append(
+                _issue(
+                    'L1',
+                    'UNDECIDED_OWN_CARDS',
+                    f'Strict collaboration requires retain/revise/withdraw decisions on every card; undecided: {cov["undecided_ideas"]}',
+                    'reviews',
+                )
+            )
+        if cov['missing_critic_responses'] and 'MISSING_CRITIC_RESPONSES' not in existing_codes:
+            errors.append(
+                _issue(
+                    'L1',
+                    'MISSING_CRITIC_RESPONSES',
+                    f'Strict collaboration requires point-by-point critic responses; missing: {cov["missing_critic_responses"]}',
+                    'reviews',
+                )
+            )
+        if not cov['has_selection']:
+            errors.append(
+                _issue(
+                    'L1',
+                    'MISSING_SELECTION',
+                    'Strict collaboration requires an independent final selection review',
+                    'reviews',
+                )
+            )
+        elif not cov['has_independent_selection'] and 'SELECTOR_NOT_INDEPENDENT' not in existing_codes:
+            errors.append(
+                _issue(
+                    'L2',
+                    'SELECTOR_NOT_INDEPENDENT',
+                    'Strict collaboration requires at least one selection review by an independent selector actor',
+                    'reviews',
+                )
+            )
 
     for bp in blueprints:
         rep = validate_blueprint_payload(
@@ -2366,6 +2800,7 @@ def validate_task(
         'errors': errors,
         'warnings': warnings,
         'evidence_summary': ev['stats'],
+        'collaboration_coverage': cov,
         'ideas': {k: {'status': v['status'], 'verification_status': v['verification_status']} for k, v in idea_reports.items()},
         'reviews': {k: {'status': v['status'], 'verification_status': v['verification_status']} for k, v in review_reports.items()},
         'blueprints': {

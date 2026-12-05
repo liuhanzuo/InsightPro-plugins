@@ -58,6 +58,7 @@ disclose clearly that host delegation controls remain active.
      `insightpro_cli.py worker-brief --task-dir <abs_dir> --actor <worker_id> --role explore|critique|revise|select|blueprint|custom [--access shared-write|return-only]`.
      Use `--access return-only` whenever a worker runs in a read-only sandbox or isolated worktree
      without write access to `<abs_dir>`, and have the parent persist returned artifacts with `--actor`.
+   - Score candidate cards independently with `references/review-rubric.md`, and validate completed multi-agent tasks with `--strict-collaboration` when full peer critique, `responses[]`, decisions, and independent selection are required.
 4. **Validate, Export & Report in User's Language** (`references/deliverables.md`):
    - Run `save-idea` / `save-review` / `save-blueprint`, verify with
      `validate --task-dir <abs_dir> --require-web-crosscheck` (add `--min-fetched-works 3` when full-text/excerpt
@@ -87,5 +88,6 @@ disclose clearly that host delegation controls remain active.
 - `references/ideation.md` — 8-step workflow, G01–G06 criteria, bold-yet-grounded rules
 - `references/novelty-crosscheck.md` — Three-checkpoint public literature audit, source reading & overlap handling
 - `references/collaboration.md` — Anti-conservatism critique, revision accountability, independent selection
+- `references/review-rubric.md` — Three-Axis (40/40/20 Novelty/Importance/Soundness) independent evaluation rubric
 - `references/deliverables.md` — Idea/Review/Blueprint schemas, 3-layer validation, and task export commands
 - `references/blueprint.md` — 9-section Research Blueprint writing discipline, validation, and provenance lock

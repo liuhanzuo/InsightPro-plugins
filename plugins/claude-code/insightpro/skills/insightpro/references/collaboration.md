@@ -56,9 +56,11 @@ persisting immutable `reviews/<id>.json` records):
      circular leakage must be resolved (`revise`) or withdrawn (`withdraw` with an explicit reason)—never
      retain a broken card merely to inflate headcount.
    - **Action & ownership invariant**: Handle only your own cards (`DECISION_ACTOR_MISMATCH` in
-     `native_multi`). `retain` and `withdraw` must preserve exact original card content; accepted `revise`
-     decisions automatically materialize validated immutable `v(N+1)` versions.
+     `native_multi`). Respond explicitly to every peer critic inside `"responses": [{"critic": "...", "response": "..."}]`,
+     keep `retain`/`withdraw` original card content unchanged, and revise/decide all own active cards (`--strict-collaboration`
+     enforces full `responses[]` and own-card decision coverage). Accepted `revise` decisions automatically materialize validated immutable `v(N+1)` versions.
 3. **Independent Synthesis & Selection (`kind: "selection"`)**:
+   - Apply the Three-Axis rubric (`references/review-rubric.md`: 40% Novelty, 40% Importance, 20% Soundness) when comparing surviving cards.
    - **Critiques are evidence leads, NOT votes**: Judge every surviving non-withdrawn card independently on
      the merits, and verify contentious claims or prior-work overlap with your own lookups if needed.
    - **Anti-bias ranking rule**: Never rank by author identity, endorsement count, or size of revisions.
@@ -66,7 +68,8 @@ persisting immutable `reviews/<id>.json` records):
      explicit assumptions, and falsifiability—never experimental completeness or unwritten budgets).
    - **Immutability & independence**: Keep candidate card texts unchanged (never rewrite, merge, or invent
      cards at selection time). Rank `1..K` before any external evaluation, using an independent selector
-     `actor` (`SELECTOR_NOT_INDEPENDENT` rejects author-selectors in `native_multi`).
+     `actor` (`SELECTOR_NOT_INDEPENDENT` rejects author-selectors in `native_multi` and `--strict-collaboration`).
+   - **Completeness gate**: Use `validate --task-dir <dir> --strict-collaboration` before final `export` (or inspect `collaboration_coverage` in `task-status --json`) when enforcing peer critiques on all cards, full critic `responses[]`, decisions on all cards, and independent selection.
 4. **Research Blueprint Authoring (`--role blueprint`)**:
    - Expands a validated Idea Card (`ideas/<id>/vNNN.json`) into a self-contained 9-section engineering/research
      design using `references/blueprint.md`, preserving core mechanism verbatim while labeling all

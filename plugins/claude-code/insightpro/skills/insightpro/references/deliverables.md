@@ -43,15 +43,19 @@ Every saved Idea Card requires all 8 core fields (non-empty) plus optional Core 
 Run:
 ```bash
 insightpro_cli.py --task-dir <dir> save-idea --file <card.json> --require-web-crosscheck [--min-fetched-works 3]
+insightpro_cli.py --task-dir <dir> save-review --file <review.json> [--strict-collaboration]
 insightpro_cli.py --task-dir <dir> save-blueprint --file <bp.json> --source-idea-id <id> --source-version <N>
-insightpro_cli.py --task-dir <dir> validate [--idea-id <id> | --blueprint-id <bp_id> | --review-id <rev_id> | --file <path> [--kind auto|idea|blueprint]] [--require-web-crosscheck] [--min-fetched-works 3]
+insightpro_cli.py --task-dir <dir> validate [--idea-id <id> | --blueprint-id <bp_id> | --review-id <rev_id> | --file <path> [--kind auto|idea|blueprint]] [--require-web-crosscheck] [--min-fetched-works 3] [--strict-collaboration]
 ```
 
 - **Layer 1 (Structure & Review Ownership)**: Validates Draft 2020-12 schemas, >=3 non-duplicate
   `previous_work` works, `novelty_check` keys, 9 non-empty Blueprint sections, secret redaction, review
   invariants (`retain`/`withdraw` immutability, unique active selection ranks), and `critique`/`revision_response`
   actor ownership (`CRITIQUE_TARGET_MISMATCH`; hard error for `SELF_CRITIQUE` / `DECISION_ACTOR_MISMATCH`
-  in `native_multi`).
+  / `SELF_RESPONSE` in `native_multi` or `--strict-collaboration`). Passing `--strict-collaboration` on
+  `save-review` or `validate` (`--review-id` / task-wide) enforces full peer critiques, point-by-point
+  critic `responses[]`, own-card decisions, and independent selection coverage (`MISSING_PEER_CRITIQUE`,
+  `MISSING_CRITIC_RESPONSES`, `UNDECIDED_OWN_CARDS`, `MISSING_SELECTION`).
 - **Layer 2 (Evidence Integrity & Identity)**: Verifies ledger shards and snapshot SHA-256 hashes, rejects
   symlinks/escapes (including Blueprint `sources[].path`), confirms cited entry IDs came from hash-verified
   task evidence, validates `paper_id <-> arXiv` and `paper_id <-> title` agreement (`INCONSISTENT_WORK_IDENTITY`),
@@ -77,10 +81,11 @@ peer/expert judgment of novelty or scientific truth.
 
 - **Export task bundle**: `insightpro_cli.py export --task-dir <dir>` merges actor shards into
   `evidence/ledger.jsonl` and generates `outputs/IDEAS.json`, `outputs/IDEA.md`, `outputs/SEARCH_LOG.md`,
-  `outputs/SUMMARY.md`, and per-blueprint bundles under `outputs/blueprints/<bp_id>/`
-  (`RESEARCH_BLUEPRINT.json`, `RESEARCH_BLUEPRINT.md`, `IDEA_CARD.json`, `research_record.json`).
+  `outputs/SUMMARY.md`, `outputs/evidence_index.json`, and per-blueprint bundles under
+  `outputs/blueprints/<bp_id>/` (`RESEARCH_BLUEPRINT.json`, `RESEARCH_BLUEPRINT.md`, `IDEA_CARD.json`,
+  `research_record.json`, `mechanisms.json`).
 - **Inspect task state**: `insightpro_cli.py task-status --task-dir <dir> --json` (lists ideas, reviews,
-  and blueprints).
+  blueprints, and `collaboration_coverage`).
 - **Clear evidence logs**: `insightpro_cli.py clean-task --task-dir <dir> --evidence-only` deletes stored
   evidence, receipts, and exports (including Blueprint exports/receipts) while preserving drafts and
   downgrading `verification_status` to `unverified`.
