@@ -9,6 +9,8 @@ from .. import PUBLIC_API
 from ..utils import (
     append_jsonl_locked,
     atomic_write_bytes,
+    atomic_write_json,
+    atomic_write_text,
     ensure_within,
     locked_file,
     read_json,
@@ -245,7 +247,16 @@ def _union_keys(alias_parent, strong_keys, url_keys=()):
 class EvidenceLedger:
     """Append-only sharded evidence ledger backed by content-addressed JSON snapshots."""
 
-    def __init__(self, task_dir=None, actor='main', base_url=PUBLIC_API, enabled=True, *, expected_generation=None):
+    def __init__(
+        self,
+        task_dir=None,
+        actor='main',
+        base_url=PUBLIC_API,
+        enabled=True,
+        *,
+        expected_generation=None,
+        expected_instance_id=None,
+    ):
         self.task_dir = Path(task_dir).resolve() if task_dir else None
         if self.task_dir is not None:
             ensure_within(self.task_dir, self.task_dir)
@@ -253,6 +264,7 @@ class EvidenceLedger:
         self.base_url = (base_url or PUBLIC_API).rstrip('/')
         self.enabled = bool(enabled) and (self.task_dir is not None)
         self._expected_generation = expected_generation
+        self._expected_instance_id = expected_instance_id
 
     @classmethod
     def for_task(cls, task_dir, actor='main', base_url=None, enabled=None):
@@ -269,12 +281,14 @@ class EvidenceLedger:
         effective_enabled = bool(raw_enabled) if enabled is None else (bool(raw_enabled) and bool(enabled))
         effective_base = base_url or meta.get('api_base_url') or PUBLIC_API
         expected_gen = meta.get('evidence_generation', 1)
+        expected_instance = meta.get('task_instance_id')
         return cls(
             task_dir=task_path,
             actor=actor,
             base_url=effective_base,
             enabled=effective_enabled,
             expected_generation=expected_gen,
+            expected_instance_id=expected_instance,
         )
 
     @property
@@ -298,7 +312,7 @@ class EvidenceLedger:
         return ensure_within(self.task_dir / '.generation.lock', self.task_dir)
 
     def _check_live_retention(self):
-        """Verify live task.json still permits evidence persistence under expected generation."""
+        """Verify live task.json still permits evidence persistence under expected generation and task instance."""
         if not self.enabled or self.task_dir is None:
             return False, None
         task_file = ensure_within(self.task_dir / 'task.json', self.task_dir)
@@ -307,6 +321,9 @@ class EvidenceLedger:
             return False, None
         live_gen = meta.get('evidence_generation', 1)
         if self._expected_generation is not None and live_gen != self._expected_generation:
+            return False, live_gen
+        live_instance = meta.get('task_instance_id')
+        if self._expected_instance_id is not None and live_instance != self._expected_instance_id:
             return False, live_gen
         return True, live_gen
 
@@ -443,6 +460,84 @@ class EvidenceLedger:
             }
             return self._append_record_for_actor(self.actor, record)
 
+    def _persist_registered_evidence(
+        self,
+        *,
+        live_gen,
+        source_type,
+        clean_title,
+        clean_url,
+        wrapper,
+        verification_level,
+        clean_meta,
+        effective_actor,
+        outcome,
+        obs_suffix,
+    ):
+        digest = None
+        snapshot_rel = None
+        if wrapper is not None:
+            payload_bytes = (json.dumps(wrapper, ensure_ascii=False, indent=2) + '\n').encode('utf-8')
+            digest, snapshot_rel = self._write_snapshot(payload_bytes)
+            vlevel = verification_level or 'captured'
+        else:
+            vlevel = verification_level or ('cited_only' if clean_url else 'unverifiable')
+
+        if vlevel not in VERIFICATION_LEVELS:
+            raise ValueError(f'Invalid verification_level: {vlevel!r}')
+        if vlevel == 'captured' and not snapshot_rel:
+            raise ValueError('Captured evidence requires content to store a verifiable snapshot')
+
+        ev_id = (
+            f'ev-{source_type}-{digest[:8]}-{obs_suffix}'
+            if snapshot_rel
+            else f'ev-{source_type}-{uuid.uuid4().hex[:12]}'
+        )
+        record = {
+            'evidence_id': ev_id,
+            'at': utc_now(),
+            'actor': effective_actor,
+            'source_type': source_type,
+            'verification_level': vlevel,
+            'outcome': outcome,
+            'evidence_generation': live_gen,
+            'title': clean_title,
+            'url': clean_url,
+            'sha256': digest,
+            'snapshot_path': snapshot_rel,
+            'metadata': clean_meta,
+        }
+        return self._append_record_for_actor(effective_actor, record)
+
+    def write_full_context(self, domain_id, raw_text, manifest):
+        """Atomically write `full_domain_context.jsonl` + manifest and record its receipt under generation lock."""
+        clean_title = redact_secrets(f'Full domain context: {domain_id}')
+        clean_manifest = redact_value(dict(manifest or {}))
+        if not self.enabled:
+            return {'persisted': False, 'evidence': None}
+        with locked_file(self._generation_lock_path):
+            allowed, live_gen = self._check_live_retention()
+            if not allowed:
+                return {'persisted': False, 'evidence': None}
+            self.evidence_dir.mkdir(parents=True, exist_ok=True)
+            ctx_path = ensure_within(self.evidence_dir / 'full_domain_context.jsonl', self.task_dir)
+            man_path = ensure_within(self.evidence_dir / 'full_domain_manifest.json', self.task_dir)
+            atomic_write_text(ctx_path, raw_text)
+            atomic_write_json(man_path, clean_manifest)
+            rec = self._persist_registered_evidence(
+                live_gen=live_gen,
+                source_type='full_context',
+                clean_title=clean_title,
+                clean_url=None,
+                wrapper=clean_manifest,
+                verification_level='captured',
+                clean_meta={},
+                effective_actor=self.actor,
+                outcome='ok',
+                obs_suffix=uuid.uuid4().hex[:8],
+            )
+            return {'persisted': True, 'evidence': rec}
+
     def register_evidence(
         self,
         *,
@@ -516,40 +611,18 @@ class EvidenceLedger:
                     'metadata': clean_meta,
                 }
 
-            digest = None
-            snapshot_rel = None
-            if wrapper is not None:
-                payload_bytes = (json.dumps(wrapper, ensure_ascii=False, indent=2) + '\n').encode('utf-8')
-                digest, snapshot_rel = self._write_snapshot(payload_bytes)
-                vlevel = verification_level or 'captured'
-            else:
-                vlevel = verification_level or ('cited_only' if clean_url else 'unverifiable')
-
-            if vlevel not in VERIFICATION_LEVELS:
-                raise ValueError(f'Invalid verification_level: {vlevel!r}')
-            if vlevel == 'captured' and not snapshot_rel:
-                raise ValueError('Captured evidence requires content to store a verifiable snapshot')
-
-            ev_id = (
-                f'ev-{source_type}-{digest[:8]}-{obs_suffix}'
-                if snapshot_rel
-                else f'ev-{source_type}-{uuid.uuid4().hex[:12]}'
+            return self._persist_registered_evidence(
+                live_gen=live_gen,
+                source_type=source_type,
+                clean_title=clean_title,
+                clean_url=clean_url,
+                wrapper=wrapper,
+                verification_level=verification_level,
+                clean_meta=clean_meta,
+                effective_actor=effective_actor,
+                outcome=outcome,
+                obs_suffix=obs_suffix,
             )
-            record = {
-                'evidence_id': ev_id,
-                'at': utc_now(),
-                'actor': effective_actor,
-                'source_type': source_type,
-                'verification_level': vlevel,
-                'outcome': outcome,
-                'evidence_generation': live_gen,
-                'title': clean_title,
-                'url': clean_url,
-                'sha256': digest,
-                'snapshot_path': snapshot_rel,
-                'metadata': clean_meta,
-            }
-            return self._append_record_for_actor(effective_actor, record)
 
 
 def _collect_shard_files(task_path):
@@ -772,7 +845,7 @@ def extract_verified_evidence(task_dir, expected_base_url=None):
     verified_payloads_by_id = {}
     api_failures = []
     web_failures = []
-    full_context_manifests = []
+    full_context_candidates = []
     observed_actors = set()
     successful_api_calls = 0
 
@@ -864,42 +937,60 @@ def extract_verified_evidence(task_dir, expected_base_url=None):
                 try:
                     manifest = json.loads(verified_blobs[ev_id].decode('utf-8'))
                     if isinstance(manifest, dict):
-                        verified_records_by_id[ev_id] = rec
-                        verified_payloads_by_id[ev_id] = manifest
-                        full_context_manifests.append(manifest)
+                        full_context_candidates.append((ev_id, rec, manifest))
                 except (ValueError, UnicodeError) as exc:
                     integrity_errors.append(f'FULL_CONTEXT_MANIFEST_ERROR ({rec.get("snapshot_path")}): {exc}')
 
-    # Require hash-verified receipt for full_domain_context.jsonl before indexing entries from it.
+    # Require hash-verified receipt + backing file before certifying full_context evidence or indexing entries.
+    verified_full_context_ids = set()
+    full_context_file = None
     full_ctx = task_path / 'evidence' / 'full_domain_context.jsonl'
     if full_ctx.exists():
         try:
             ensure_within(full_ctx, task_path)
-            actual_ctx_sha = sha256_file(full_ctx)
-            exp_origin = (urlsplit(expected_base_url).scheme.lower(), urlsplit(expected_base_url).netloc.lower()) if expected_base_url else None
-            matching_manifest = None
-            for m in full_context_manifests:
+            if not full_ctx.is_file():
+                raise ValueError('full_domain_context.jsonl must be a regular file')
+            raw_ctx_bytes = full_ctx.read_bytes()
+            actual_ctx_sha = sha256_bytes(raw_ctx_bytes)
+            full_context_file = {
+                'path': 'evidence/full_domain_context.jsonl',
+                'bytes': len(raw_ctx_bytes),
+                'sha256': actual_ctx_sha,
+            }
+            exp_origin = (
+                (urlsplit(expected_base_url).scheme.lower(), urlsplit(expected_base_url).netloc.lower())
+                if expected_base_url
+                else None
+            )
+            matching = []
+            for ev_id, rec, m in full_context_candidates:
                 m_base = m.get('base_url') or ''
-                m_origin = (urlsplit(m_base).scheme.lower(), urlsplit(m_base).netloc.lower()) if m_base else None
+                m_parts = _safe_http_urlsplit(m_base) if m_base else None
+                m_origin = (m_parts.scheme.lower(), m_parts.netloc.lower()) if m_parts is not None else None
                 if (
                     m.get('sha256') == actual_ctx_sha
                     and m.get('complete') is True
                     and (not exp_origin or m_origin == exp_origin)
                 ):
-                    matching_manifest = m
-                    break
-            if matching_manifest is None:
+                    matching.append((ev_id, rec, m))
+            if not matching:
                 integrity_errors.append(
                     'UNVERIFIED_FULL_CONTEXT: full_domain_context.jsonl lacks a matching hash-verified full_context receipt'
                 )
             else:
-                for line in full_ctx.read_text(encoding='utf-8').splitlines():
+                parsed_entries = {}
+                for line in raw_ctx_bytes.decode('utf-8').splitlines():
                     if not line.strip():
                         continue
                     row = json.loads(line)
                     if isinstance(row, dict) and isinstance(row.get('id'), str) and row.get('kind') in ('insight', 'problem'):
-                        entries_by_id[row['id']] = row
-        except (OSError, ValueError) as exc:
+                        parsed_entries[row['id']] = row
+                entries_by_id.update(parsed_entries)
+                for ev_id, rec, m in matching:
+                    verified_records_by_id[ev_id] = rec
+                    verified_payloads_by_id[ev_id] = m
+                    verified_full_context_ids.add(ev_id)
+        except (OSError, UnicodeDecodeError, ValueError) as exc:
             integrity_errors.append(f'FULL_CONTEXT_READ_ERROR: {exc}')
 
     for pid_str, node in papers_by_id.items():
@@ -926,6 +1017,8 @@ def extract_verified_evidence(task_dir, expected_base_url=None):
         'records_by_id': records_by_id,
         'verified_records_by_id': verified_records_by_id,
         'verified_payloads_by_id': verified_payloads_by_id,
+        'verified_full_context_ids': verified_full_context_ids,
+        'full_context_file': full_context_file,
         'entries_by_id': entries_by_id,
         'papers_by_id': papers_by_id,
         'papers_by_arxiv': papers_by_arxiv,

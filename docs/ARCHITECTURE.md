@@ -13,17 +13,17 @@ inside the user's active session.
 core/
   VERSION                          # Canonical Core & Adapter version
   metadata.json                    # Single source of truth for discovery metadata
-  schemas/                         # Draft 2020-12 JSON Schemas
+  schemas/                         # Draft 2020-12 JSON Schemas (incl. blueprint.schema.json)
   insightpro_core/                 # Python 3.9+ stdlib library (Single Source of Truth)
     schema.py                      # Draft 2020-12 subset validator anchored on schemas/
     utils.py                       # Portable locking (fcntl/msvcrt), symlink-safe boundaries, secret redaction
     knowledge/client.py            # Read-only InsightPro v1 HTTP client + same-origin redirect enforcement
     knowledge/web.py               # Public arXiv / OpenAlex / Crossref / DataCite / Semantic Scholar (aligned with InsightPro web_search.py HTTPS + urllib.request.urlopen)
     evidence/ledger.py             # Actor-sharded JSONL logs, generation gating, content-addressed snapshots
-    artifacts/store.py             # Task store (.insightpro/tasks/<id>/), immutable ideas/reviews, worker briefs
+    artifacts/store.py             # Task store (.insightpro/tasks/<id>/), immutable ideas/blueprints/reviews, worker briefs
     validation/validator.py        # 3-layer validation, version-bound certification & chronological review commit
     hooks.py                       # Shared PostToolUse hook evaluator with task ownership verification
-    cli.py                         # Unified CLI exposing knowledge, web, task, evidence, worker-brief, validate, export
+    cli.py                         # Unified CLI exposing knowledge, web, task, evidence, worker-brief, save-blueprint, validate, export
     __main__.py                    # Enables `python3 -m insightpro_core`
   insightpro_cli.py                # Executable CLI entrypoint
   skills/insightpro/               # Soft Core SKILL.md, references/, and per-harness adapters/*.md
@@ -61,11 +61,14 @@ decoupled from host CLI session IDs:
       urls/<url_sha256>.json       # Atomic URL manifests binding URLs to text digests
   ideas/<idea_id>/
     v001.json, ..., latest.json    # Immutable monotonic versions stamped with content_sha256
+  blueprints/<blueprint_id>/
+    v001.json, ..., latest.json    # Frozen source_idea_id@vNNN & source_content_sha256 bound Research Blueprints
   reviews/<review_id>.json         # Immutable chronological events (seq=1,2,...) referencing target_version
   validation/
     ideas/<idea_id>@vNNN.json      # Version-bound certification receipts (version + digest + generation + policy)
+    blueprints/<bp_id>@vNNN.json   # Version-bound blueprint certification receipts
     latest.json, latest-task.json, hook-latest.json
-  outputs/                         # Exported IDEAS.json, IDEA.md, SEARCH_LOG.md, SUMMARY.md
+  outputs/                         # Exported IDEAS.json, IDEA.md, SEARCH_LOG.md, SUMMARY.md & blueprints/<id>/
 ```
 
 - **Shared write & return-only handoffs**: `worker-brief` generates self-contained assignments carrying
@@ -80,13 +83,16 @@ decoupled from host CLI session IDs:
 
 1. **Layer 1 (Schema & Invariants)**: Validates inputs at the schema boundary (`schema.py` against
    `core/schemas/*.schema.json`), checks `>= 3` distinct `previous_work` entries, `novelty_check` fields,
-   and chronological `retain`/`revise`/`withdraw`/`selection` invariants.
-2. **Layer 2 (Evidence Integrity)**: Rejects symlinks/escapes, enforces actor-to-shard matching, verifies
-   every ledger row's `sha256` against its immutable snapshot, verifies cited entry IDs against verified
-   snapshots (and hashed `full_context` receipts if present), checks canonical identity agreement and
-   Union-Find alias deduplication across normalized URLs/DOIs/arXiv IDs/`paper_id`/`evidence_id`
-   (excluding non-external `local_note` receipts), enforces `read_depth` truthfulness against snapshot
-   capabilities, and verifies captured web cross-check receipts.
+   9-section Research Blueprint completeness (`blueprint.schema.json`), chronological `retain`/`revise`/`withdraw`/`selection`
+   invariants, and peer critique / decision ownership (`CRITIQUE_TARGET_MISMATCH`, `SELF_CRITIQUE`, `DECISION_ACTOR_MISMATCH`).
+2. **Layer 2 (Evidence Integrity)**: Rejects symlinks/escapes (including Blueprint `sources[].path`), enforces
+   actor-to-shard matching, verifies every ledger row's `sha256` against its immutable snapshot, verifies
+   cited entry IDs against verified snapshots (and hashed `full_context` receipts if present), checks
+   canonical identity agreement and Union-Find alias deduplication across normalized URLs/DOIs/arXiv
+   IDs/`paper_id`/`evidence_id` (plus `paper_id <-> title` agreement), enforces `read_depth` truthfulness
+   against snapshot capabilities and index-only/fetched work thresholds (`--min-fetched-works`), enforces
+   independent `selection` actors (`SELECTOR_NOT_INDEPENDENT`), verifies Blueprint source-card digest/withdrawn
+   invariants (`SOURCE_CARD_HASH_MISMATCH`, `SOURCE_CARD_WITHDRAWN`), and checks captured web cross-check receipts.
 3. **Layer 3 (Status Synthesis)**:
    - `verified`: 0 errors, `logging_enabled=true`, verified InsightPro problem + insight IDs, all prior
      works backed by captured snapshots/cards, captured web evidence + `novelty_check` web fields present,

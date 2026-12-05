@@ -11,6 +11,7 @@
     "task_id": { "type": "string" },
     "target": { "type": "string" },
     "checked_at": { "type": "string" },
+    "evidence_generation": { "type": "integer", "minimum": 1 },
     "core_version": { "type": "string" },
     "schema_version": { "type": "string" },
     "errors": {

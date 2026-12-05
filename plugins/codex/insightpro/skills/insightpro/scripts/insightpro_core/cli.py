@@ -20,7 +20,15 @@ from .knowledge.client import (
 )
 from .knowledge.web import citing_papers, fetch_url, search_web
 from .utils import atomic_write_json, atomic_write_text, read_json
-from .validation.validator import submit_review, validate_idea, validate_review, validate_task
+from .validation.validator import (
+    compute_collaboration_coverage,
+    submit_blueprint,
+    submit_review,
+    validate_blueprint,
+    validate_idea,
+    validate_review,
+    validate_task,
+)
 
 
 def _resolve_task_dir(args):
@@ -140,6 +148,7 @@ def _cmd_search(args):
         kind=args.kind,
         domain=args.domain,
         mode=args.mode,
+        fields=args.fields,
         limit=args.limit,
         offset=args.offset,
         sort=args.sort,
@@ -226,16 +235,18 @@ def _cmd_domain_context(args):
         sha256=hashlib.sha256(raw.encode('utf-8')).hexdigest(),
         context_file='full_domain_context.jsonl',
     )
+    if ledger and ledger.enabled and not args.output_dir:
+        res = ledger.write_full_context(args.id, raw, manifest)
+        return {
+            'ok': True,
+            'data': manifest,
+            'output_dir': str(out_dir),
+            'persisted': res['persisted'],
+            'evidence': res['evidence'],
+        }
     out_dir.mkdir(parents=True, exist_ok=True)
     atomic_write_text(out_dir / 'full_domain_context.jsonl', raw)
     atomic_write_json(out_dir / 'full_domain_manifest.json', manifest)
-    if ledger and ledger.enabled and not args.output_dir:
-        ledger.register_evidence(
-            source_type='full_context',
-            title=f'Full domain context: {args.id}',
-            content=manifest,
-            verification_level='captured',
-        )
     return {'ok': True, 'data': manifest, 'output_dir': str(out_dir)}
 
 
@@ -296,6 +307,9 @@ def _cmd_task_status(args):
         return {'ok': True, 'tasks_root': str(store.tasks_root), 'tasks': store.list_tasks()}
     meta = store.load_task(tdir)
     ev = extract_verified_evidence(tpath := tdir, expected_base_url=meta.get('api_base_url'))
+    raw_ideas = store.list_ideas(tpath)
+    raw_ownership = store.list_idea_ownership(tpath)
+    raw_reviews = store.list_reviews(tpath)
     ideas = [
         {
             'idea_id': c['idea_id'],
@@ -303,13 +317,26 @@ def _cmd_task_status(args):
             'verification_status': c.get('verification_status'),
             'title': c.get('title'),
         }
-        for c in store.list_ideas(tpath)
+        for c in raw_ideas
     ]
     reviews = [
         {'review_id': r['review_id'], 'seq': r.get('seq'), 'kind': r.get('kind'), 'actor': r.get('actor')}
-        for r in store.list_reviews(tpath)
+        for r in raw_reviews
+    ]
+    blueprints = [
+        {
+            'blueprint_id': b['blueprint_id'],
+            'version': b.get('version'),
+            'source_idea_id': b.get('source_idea_id'),
+            'source_version': b.get('source_version'),
+            'core_mechanism_status': b.get('core_mechanism_status'),
+            'verification_status': b.get('verification_status'),
+            'title': b.get('title'),
+        }
+        for b in store.list_blueprints(tpath)
     ]
     val_latest = read_json(tpath / 'validation' / 'latest.json', default=None)
+    cov = compute_collaboration_coverage(tpath, store=store, ideas=raw_ideas, ownership=raw_ownership, reviews=raw_reviews)
     return {
         'ok': True,
         'task': meta,
@@ -318,6 +345,8 @@ def _cmd_task_status(args):
         'integrity_errors': ev['integrity_errors'],
         'ideas': ideas,
         'reviews': reviews,
+        'blueprints': blueprints,
+        'collaboration_coverage': cov,
         'latest_validation': val_latest,
     }
 
@@ -352,6 +381,8 @@ def _cmd_save_idea(args):
     tdir = _resolve_task_dir(args)
     if tdir is None:
         raise ValueError('save-idea requires --task-dir or --task-id')
+    if args.min_fetched_works < 0:
+        raise ValueError('--min-fetched-works must be >= 0')
     payload = json.loads(Path(args.file).read_text(encoding='utf-8') if args.file != '-' else sys.stdin.read())
     store = TaskStore(getattr(args, 'tasks_root', None))
     ver_path, saved = store.save_idea(
@@ -367,8 +398,9 @@ def _cmd_save_idea(args):
         version=saved['version'],
         require_web_crosscheck=args.require_web_crosscheck,
         require_insightpro_evidence=not args.allow_missing_entry_ids,
+        min_fetched_works=args.min_fetched_works,
     )
-    store.save_validation_report(tpath := tdir, report)
+    store.save_validation_report(tpath := tdir, report, expected_generation=report.get('evidence_generation'))
     return {
         'ok': report['ok'],
         'saved': True,
@@ -384,6 +416,8 @@ def _cmd_save_review(args):
     tdir = _resolve_task_dir(args)
     if tdir is None:
         raise ValueError('save-review requires --task-dir or --task-id')
+    if args.min_fetched_works < 0:
+        raise ValueError('--min-fetched-works must be >= 0')
     payload = json.loads(Path(args.file).read_text(encoding='utf-8') if args.file != '-' else sys.stdin.read())
     explicit_actor = getattr(args, '_explicit_actor', None)
     rev_path, saved, report = submit_review(
@@ -393,6 +427,8 @@ def _cmd_save_review(args):
         actor=explicit_actor,
         require_web_crosscheck=args.require_web_crosscheck,
         require_insightpro_evidence=not args.allow_missing_entry_ids,
+        min_fetched_works=args.min_fetched_works,
+        strict_collaboration=args.strict_collaboration,
     )
     return {
         'ok': report['ok'],
@@ -403,18 +439,84 @@ def _cmd_save_review(args):
     }
 
 
+def _cmd_save_blueprint(args):
+    tdir = _resolve_task_dir(args)
+    if tdir is None:
+        raise ValueError('save-blueprint requires --task-dir or --task-id')
+    payload = json.loads(Path(args.file).read_text(encoding='utf-8') if args.file != '-' else sys.stdin.read())
+    ver_path, saved, report = submit_blueprint(
+        tdir,
+        payload,
+        blueprint_id=args.blueprint_id,
+        source_idea_id=args.source_idea_id,
+        source_version=args.source_version,
+        actor=args.actor,
+        parent_version=args.parent_version,
+    )
+    return {
+        'ok': report['ok'],
+        'saved': ver_path is not None,
+        'blueprint_id': saved.get('blueprint_id'),
+        'version': saved.get('version'),
+        'source_idea_id': saved.get('source_idea_id'),
+        'source_version': saved.get('source_version'),
+        'path': str(ver_path) if ver_path else None,
+        'task_dir': str(tdir),
+        'validation': report,
+    }
+
+
 def _cmd_validate(args):
+    if args.min_fetched_works < 0:
+        raise ValueError('--min-fetched-works must be >= 0')
+    if args.version is not None and not (args.idea_id or args.blueprint_id):
+        raise ValueError('--version requires --idea-id or --blueprint-id')
+    if getattr(args, 'kind', 'auto') != 'auto' and not args.file:
+        raise ValueError('--kind requires --file')
+    if getattr(args, 'strict_collaboration', False) and (
+        args.file is not None or args.idea_id is not None or args.blueprint_id is not None
+    ):
+        raise ValueError('--strict-collaboration applies to Review or Task validation, not single Idea or Blueprint targets')
+    for empty_flag, label in (
+        (args.file, '--file'),
+        (args.idea_id, '--idea-id'),
+        (args.blueprint_id, '--blueprint-id'),
+        (args.review_id, '--review-id'),
+    ):
+        if empty_flag is not None and not str(empty_flag).strip():
+            raise ValueError(f'{label} cannot be empty')
+
     tdir = _resolve_task_dir(args)
     store = TaskStore(getattr(args, 'tasks_root', None))
     if args.file:
         payload = json.loads(Path(args.file).read_text(encoding='utf-8'))
-        report = validate_idea(
-            tdir,
-            payload,
-            require_web_crosscheck=args.require_web_crosscheck,
-            require_insightpro_evidence=not args.allow_missing_entry_ids,
-            update_store_status=False,
-        )
+        req_kind = getattr(args, 'kind', 'auto')
+        if req_kind == 'auto':
+            is_bp = isinstance(payload, dict) and 'source_idea_id' in payload and 'sections' in payload
+            req_kind = 'blueprint' if is_bp else 'idea'
+        if req_kind == 'blueprint':
+            if args.require_web_crosscheck or args.allow_missing_entry_ids or args.min_fetched_works > 0:
+                raise ValueError(
+                    '--require-web-crosscheck, --allow-missing-entry-ids, and --min-fetched-works apply to Idea/Task/Review validation, not Blueprint targets'
+                )
+            report = validate_blueprint(tdir, payload, update_store_status=False)
+        else:
+            report = validate_idea(
+                tdir,
+                payload,
+                require_web_crosscheck=args.require_web_crosscheck,
+                require_insightpro_evidence=not args.allow_missing_entry_ids,
+                min_fetched_works=args.min_fetched_works,
+                update_store_status=False,
+            )
+    elif args.blueprint_id:
+        if tdir is None:
+            raise ValueError('Validating a blueprint_id requires --task-dir or --task-id')
+        if args.require_web_crosscheck or args.allow_missing_entry_ids or args.min_fetched_works > 0:
+            raise ValueError(
+                '--require-web-crosscheck, --allow-missing-entry-ids, and --min-fetched-works apply to Idea/Task/Review validation, not Blueprint targets'
+            )
+        report = validate_blueprint(tdir, args.blueprint_id, version=args.version)
     elif args.review_id:
         if tdir is None:
             raise ValueError('Validating a review requires --task-dir or --task-id')
@@ -423,6 +525,8 @@ def _cmd_validate(args):
             args.review_id,
             require_web_crosscheck=args.require_web_crosscheck,
             require_insightpro_evidence=not args.allow_missing_entry_ids,
+            min_fetched_works=args.min_fetched_works,
+            strict_collaboration=args.strict_collaboration,
         )
     elif args.idea_id:
         if tdir is None:
@@ -433,6 +537,7 @@ def _cmd_validate(args):
             version=args.version,
             require_web_crosscheck=args.require_web_crosscheck,
             require_insightpro_evidence=not args.allow_missing_entry_ids,
+            min_fetched_works=args.min_fetched_works,
         )
     else:
         if tdir is None:
@@ -441,9 +546,11 @@ def _cmd_validate(args):
             tdir,
             require_web_crosscheck=args.require_web_crosscheck,
             require_insightpro_evidence=not args.allow_missing_entry_ids,
+            min_fetched_works=args.min_fetched_works,
+            strict_collaboration=args.strict_collaboration,
         )
     if tdir is not None and (tdir / 'task.json').is_file():
-        store.save_validation_report(tdir, report)
+        store.save_validation_report(tdir, report, expected_generation=report.get('evidence_generation'))
     return report
 
 
@@ -553,6 +660,7 @@ def build_parser():
     s.add_argument('--kind', choices=['insight', 'problem'])
     s.add_argument('--domain')
     s.add_argument('--mode', choices=['all', 'any'], default='all')
+    s.add_argument('--fields', default=None)
     s.add_argument('--sort', choices=['id', 'relevance', 'paper_count'])
     s.add_argument('--limit', type=int, default=10)
     s.add_argument('--offset', type=int, default=0)
@@ -626,6 +734,7 @@ def build_parser():
     s.add_argument('--parent-version', type=int, default=None)
     s.add_argument('--require-web-crosscheck', action='store_true')
     s.add_argument('--allow-missing-entry-ids', action='store_true')
+    s.add_argument('--min-fetched-works', type=int, default=0)
     s.set_defaults(func=_cmd_save_idea)
 
     s = sub.add_parser('save-review', parents=[common], help='validate and save critique, revision_response, or selection')
@@ -633,15 +742,30 @@ def build_parser():
     s.add_argument('--review-id', default=None)
     s.add_argument('--require-web-crosscheck', action='store_true')
     s.add_argument('--allow-missing-entry-ids', action='store_true')
+    s.add_argument('--min-fetched-works', type=int, default=0)
+    s.add_argument('--strict-collaboration', action='store_true')
     s.set_defaults(func=_cmd_save_review)
 
+    s = sub.add_parser('save-blueprint', parents=[common], help='save versioned Research Blueprint bound to a frozen Idea Card and validate')
+    s.add_argument('--file', required=True, help='JSON path or "-" for stdin')
+    s.add_argument('--blueprint-id', default=None)
+    s.add_argument('--source-idea-id', default=None)
+    s.add_argument('--source-version', type=int, default=None)
+    s.add_argument('--parent-version', type=int, default=None)
+    s.set_defaults(func=_cmd_save_blueprint)
+
     s = sub.add_parser('validate', parents=[common], help='run 3-layer deterministic verification')
-    s.add_argument('--idea-id', default=None)
+    val_targets = s.add_mutually_exclusive_group()
+    val_targets.add_argument('--idea-id', default=None)
+    val_targets.add_argument('--blueprint-id', default=None)
+    val_targets.add_argument('--review-id', default=None)
+    val_targets.add_argument('--file', default=None)
     s.add_argument('--version', type=int, default=None)
-    s.add_argument('--review-id', default=None)
-    s.add_argument('--file', default=None)
+    s.add_argument('--kind', choices=['auto', 'idea', 'blueprint'], default='auto')
     s.add_argument('--require-web-crosscheck', action='store_true')
     s.add_argument('--allow-missing-entry-ids', action='store_true')
+    s.add_argument('--min-fetched-works', type=int, default=0)
+    s.add_argument('--strict-collaboration', action='store_true')
     s.set_defaults(func=_cmd_validate)
 
     s = sub.add_parser('export', parents=[common], help='merge ledger shards and render IDEAS.json/IDEA.md/SEARCH_LOG.md/SUMMARY.md')
@@ -698,7 +822,7 @@ def main(argv=None):
 
     if isinstance(result, (dict, list)):
         print(json.dumps(result, ensure_ascii=False, indent=2))
-        if args.cmd in ('validate', 'save-idea', 'save-review') and result.get('ok') is False:
+        if args.cmd in ('validate', 'save-idea', 'save-review', 'save-blueprint') and result.get('ok') is False:
             return 1
         return 0
 

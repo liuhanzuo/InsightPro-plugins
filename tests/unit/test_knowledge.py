@@ -21,7 +21,16 @@ if str(CORE) not in sys.path:
 from insightpro_core.artifacts.store import TaskStore  # noqa: E402
 from insightpro_core.evidence.ledger import EvidenceLedger, extract_verified_evidence  # noqa: E402
 from insightpro_core.knowledge.client import APIError, InsightProClient, normalize_base  # noqa: E402
-from insightpro_core.knowledge.web import UnsafeUrlError, _validate_public_url, citing_papers, download_source, fetch_url, search_web  # noqa: E402
+from insightpro_core.knowledge.web import (  # noqa: E402
+    UnsafeUrlError,
+    _attach_provider_auth,
+    _validate_public_url,
+    _wait_arxiv_throttle,
+    citing_papers,
+    download_source,
+    fetch_url,
+    search_web,
+)
 
 
 class _MockServerState:
@@ -201,6 +210,20 @@ def _make_handler(state):
                 self._send_bytes(200, 'application/atom+xml', xml)
             elif parts.path == '/openalex/works/doi:10.48550/arxiv.2501.00101':
                 self._send_json(500, {'error': 'oa down'})
+            elif parts.path == '/oa/forbidden':
+                self._send_json(403, {'error': 'forbidden test'})
+            elif parts.path == '/oa/redirect-outside':
+                self.send_response(302)
+                self.send_header('Location', f'http://127.0.0.1:{self.server.server_address[1]}/other/target')
+                self.end_headers()
+            elif parts.path == '/other/target':
+                self._send_json(200, {'ok': True, 'note': 'outside oa'})
+            elif parts.path == '/oa/echo-secret':
+                self._send_json(200, {'display_name': f'Leak {qs.get("api_key", "")}', 'ok': True})
+            elif parts.path == '/arxiv/redirect-loop':
+                self.send_response(302)
+                self.send_header('Location', 'https://export.arxiv.org/abs/2601.00001')
+                self.end_headers()
             elif parts.path == '/s2/arXiv:2501.00101':
                 self._send_json(200, {'title': 'Seed Paper', 'publicationDate': '2025-01-05', 'citationCount': 1})
             elif parts.path == '/s2/arXiv:2501.00101/citations':
@@ -346,6 +369,33 @@ class KnowledgeMockTests(unittest.TestCase):
         rows, manifest = client.domain_context('test-domain')
         self.assertEqual(len(rows), 2)
         self.assertTrue(manifest['complete'])
+
+        cli_env = dict(os.environ, NO_PROXY='127.0.0.1,localhost', no_proxy='127.0.0.1,localhost')
+        for proxy_key in ('HTTP_PROXY', 'HTTPS_PROXY', 'http_proxy', 'https_proxy'):
+            cli_env.pop(proxy_key, None)
+        s_proc = subprocess.run(
+            [
+                sys.executable,
+                str(CLI),
+                '--task-dir',
+                str(tdir),
+                '--json',
+                'search',
+                'stopping',
+                '--domain',
+                'test-domain',
+                '--fields',
+                'statement',
+            ],
+            env=cli_env,
+            capture_output=True,
+            text=True,
+            timeout=30,
+        )
+        self.assertEqual(s_proc.returncode, 0, s_proc.stderr + s_proc.stdout)
+        self.assertTrue(
+            any(m == 'GET' and p == '/api/v1/search' and qs.get('fields') == 'statement' for m, p, qs in self.state.calls)
+        )
 
         ev = extract_verified_evidence(tdir, expected_base_url=self.base)
         self.assertEqual(ev['integrity_errors'], [])
@@ -776,6 +826,192 @@ class KnowledgeLiveE2ETests(unittest.TestCase):
         out_files = json.loads(exp_r.stdout)['files']
         for name, p in out_files.items():
             self.assertTrue(Path(p).is_file(), name)
+
+
+class P2ThrottleAndAuthTests(unittest.TestCase):
+    def setUp(self):
+        self.state = _MockServerState()
+        self.server = ThreadingHTTPServer(('127.0.0.1', 0), _make_handler(self.state))
+        self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
+        self.thread.start()
+        self.port = self.server.server_address[1]
+        self.base = f'http://127.0.0.1:{self.port}'
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self.tmp.name)
+
+    def tearDown(self):
+        self.server.shutdown()
+        self.server.server_close()
+        self.tmp.cleanup()
+
+    def test_arxiv_reserve_slot_nonblocking_progression_and_localhost_skip(self):
+        import time as _real_time
+
+        tdir = self.root / 'throttle'
+        tdir.mkdir()
+        fake_now = [1000.0]
+        sleeps = []
+
+        def fake_time():
+            return fake_now[0]
+
+        def fake_sleep(sec):
+            sleeps.append(sec)
+            fake_now[0] += sec
+
+        with patch.dict(os.environ, {'INSIGHTPRO_THROTTLE_DIR': str(tdir), 'INSIGHTPRO_ARXIV_GAP_SECONDS': '3.5'}, clear=False):
+            with patch('insightpro_core.knowledge.web.time.sleep', side_effect=fake_sleep), patch(
+                'insightpro_core.knowledge.web.time.time', side_effect=fake_time
+            ):
+                _wait_arxiv_throttle(url='http://127.0.0.1:9999/arxiv/query')
+                self.assertEqual(sleeps, [])
+
+                with patch.dict(os.environ, {'INSIGHTPRO_FORCE_ARXIV_THROTTLE': '1'}):
+                    _wait_arxiv_throttle(url='http://127.0.0.1:9999/arxiv/query')
+                    _wait_arxiv_throttle(url='https://export.arxiv.org/api/query?search_query=test')
+                    self.assertEqual(len(sleeps), 1)
+                    self.assertAlmostEqual(sleeps[0], 3.5, places=3)
+
+                (tdir / 'arxiv_slot.next').write_text('1000.0\n', encoding='utf-8')
+                fake_now[0] = 1000.0
+                sleeps.clear()
+                _wait_arxiv_throttle()
+                slot1 = float((tdir / 'arxiv_slot.next').read_text(encoding='utf-8').strip())
+                self.assertAlmostEqual(slot1, 1003.5, places=3)
+                _wait_arxiv_throttle()
+                slot2 = float((tdir / 'arxiv_slot.next').read_text(encoding='utf-8').strip())
+                self.assertAlmostEqual(slot2, 1007.0, places=3)
+                self.assertEqual(len(sleeps), 1)
+                self.assertAlmostEqual(sleeps[0], 3.5, places=3)
+
+                for bad_stamp in ('NaN\n', 'inf\n', '999999999.0\n'):
+                    (tdir / 'arxiv_slot.next').write_text(bad_stamp, encoding='utf-8')
+                    sleeps.clear()
+                    _wait_arxiv_throttle(max_wait=1.5)
+                    recovered = float((tdir / 'arxiv_slot.next').read_text(encoding='utf-8').strip())
+                    self.assertLess(recovered, 2000.0)
+                    if bad_stamp == '999999999.0\n':
+                        self.assertGreaterEqual(sum(sleeps), 1.5)
+
+                with patch.dict(os.environ, {'INSIGHTPRO_ARXIV_GAP_SECONDS': 'inf'}):
+                    (tdir / 'arxiv_slot.next').write_text('1000.0\n', encoding='utf-8')
+                    _wait_arxiv_throttle()
+                    bounded = float((tdir / 'arxiv_slot.next').read_text(encoding='utf-8').strip())
+                    self.assertAlmostEqual(bounded - fake_now[0], 3.5, places=2)
+
+        # Concurrent reserve-slot test: second thread reserves slot while first thread sleeps outside lock
+        (tdir / 'arxiv_slot.next').unlink(missing_ok=True)
+        first_sleeping = threading.Event()
+        release_first = threading.Event()
+        second_reserved = threading.Event()
+
+        def concurrent_sleep(sec):
+            if not first_sleeping.is_set():
+                first_sleeping.set()
+                release_first.wait(timeout=5.0)
+
+        with patch.dict(
+            os.environ,
+            {'INSIGHTPRO_THROTTLE_DIR': str(tdir), 'INSIGHTPRO_ARXIV_GAP_SECONDS': '0.2', 'INSIGHTPRO_FORCE_ARXIV_THROTTLE': '1'},
+            clear=False,
+        ):
+            t0 = _real_time.time()
+            (tdir / 'arxiv_slot.next').write_text(f'{t0 + 0.2:.6f}\n', encoding='utf-8')
+            with patch('insightpro_core.knowledge.web.time.sleep', side_effect=concurrent_sleep):
+                t1 = threading.Thread(target=lambda: _wait_arxiv_throttle(url='https://export.arxiv.org/abs/1'))
+                t1.start()
+                self.assertTrue(first_sleeping.wait(timeout=2.0))
+
+                def run_second():
+                    _wait_arxiv_throttle(url='https://export.arxiv.org/abs/2')
+                    second_reserved.set()
+
+                t2 = threading.Thread(target=run_second)
+                t2.start()
+                self.assertTrue(second_reserved.wait(timeout=2.0))
+                release_first.set()
+                t1.join(timeout=2.0)
+                t2.join(timeout=2.0)
+
+        # Redirect from localhost arXiv override to public arXiv invokes throttle on redirect hop
+        import urllib.request as _urlreq
+
+        throttle_calls = []
+        orig_do_open = _urlreq.AbstractHTTPHandler.do_open
+
+        def selective_do_open(handler_self, http_class, req, **kw):
+            if 'export.arxiv.org' in req.full_url:
+                raise OSError('stop at external')
+            return orig_do_open(handler_self, http_class, req, **kw)
+
+        with patch.dict(os.environ, {'INSIGHTPRO_ARXIV_BASE': f'{self.base}/arxiv/query'}, clear=False):
+            with patch('insightpro_core.knowledge.web.time.sleep'), patch(
+                'insightpro_core.knowledge.web._wait_arxiv_throttle',
+                side_effect=lambda url=None, **kw: throttle_calls.append(url),
+            ):
+                with patch.object(_urlreq.AbstractHTTPHandler, 'do_open', selective_do_open):
+                    with self.assertRaises(OSError):
+                        download_source(f'{self.base}/arxiv/redirect-loop', source_type='arxiv')
+        self.assertTrue(any(u and 'export.arxiv.org' in u for u in throttle_calls), throttle_calls)
+
+    def test_openalex_api_key_wire_only_and_zero_leakage(self):
+        from urllib.error import HTTPError
+
+        secret_key = 'oa-super-secret-998877'
+        store = TaskStore(self.root / 'tasks')
+        tdir, _ = store.init_task(question='OA key hygiene')
+        ledger = EvidenceLedger.for_task(tdir, actor='researcher')
+
+        with patch.dict(
+            os.environ,
+            {
+                'INSIGHTPRO_OPENALEX_BASE': f'{self.base}/oa',
+                'INSIGHTPRO_ARXIV_BASE': f'{self.base}/arxiv/query',
+                'OPENALEX_API_KEY': secret_key,
+            },
+            clear=False,
+        ):
+            wire_oa, sec_oa = _attach_provider_auth(f'{self.base}/oa/works?search=test')
+            self.assertIn(f'api_key={secret_key}', wire_oa)
+            self.assertEqual(sec_oa, secret_key)
+
+            wire_sibling, sec_sib = _attach_provider_auth(f'{self.base}/arxiv/query?search_query=test')
+            self.assertNotIn('api_key', wire_sibling)
+            self.assertEqual(sec_sib, '')
+
+            wire_dot, sec_dot = _attach_provider_auth(f'{self.base}/oa/../other/target')
+            self.assertNotIn('api_key', wire_dot)
+            self.assertEqual(sec_dot, '')
+
+            raw_redir, meta_redir = download_source(f'{self.base}/oa/redirect-outside', ledger=ledger, source_type='web', title='redir')
+            self.assertIn(b'outside oa', raw_redir)
+            other_calls = [qs for (_, path, qs) in self.state.calls if path == '/other/target']
+            self.assertIsNone(other_calls[-1].get('api_key'))
+            self.assertNotIn(secret_key, json.dumps(meta_redir))
+
+            raw_echo, meta_echo = download_source(f'{self.base}/oa/echo-secret', ledger=ledger, source_type='web', title='echo')
+            self.assertNotIn(secret_key.encode('utf-8'), raw_echo)
+            self.assertNotIn(secret_key, json.dumps(meta_echo))
+
+            res = search_web('W_LEGACY', source='openalex', ledger=ledger, task_dir=tdir)
+            self.assertEqual(res['source'], 'openalex')
+            oa_calls = [qs for (_, path, qs) in self.state.calls if path == '/oa/works']
+            self.assertEqual(oa_calls[-1].get('api_key'), secret_key)
+
+            with self.assertRaises(HTTPError) as ctx:
+                download_source(f'{self.base}/oa/forbidden?foo=bar', ledger=ledger, source_type='web', title='forbidden')
+            self.assertEqual(ctx.exception.code, 403)
+            self.assertNotIn(secret_key, str(ctx.exception))
+            self.assertNotIn(secret_key, repr(ctx.exception))
+            self.assertNotIn(secret_key, str(getattr(ctx.exception, 'url', '')))
+            self.assertNotIn(secret_key, str(getattr(ctx.exception, 'filename', '')))
+
+            ev = extract_verified_evidence(tdir)
+            self.assertTrue(any(r.get('outcome') == 'download_error' for r in ev['records']))
+
+        for fpath in list((tdir / 'evidence').rglob('*')):
+            if fpath.is_file():
+                self.assertNotIn(secret_key, fpath.read_text(encoding='utf-8'), str(fpath))
 
 
 if __name__ == '__main__':

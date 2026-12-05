@@ -132,6 +132,40 @@ class HookWrapperTests(unittest.TestCase):
         self.assertEqual(r4.returncode, 0, r4.stderr)
         self.assertIn('passed', json.loads(r4.stdout)['hookSpecificOutput']['additionalContext'])
 
+        # Invalid & valid Blueprint latest.json files trigger PostToolUse hooks symmetrically
+        bad_bp_dir = self.tdir / 'blueprints' / 'bp-hook'
+        bad_bp_dir.mkdir(parents=True)
+        bad_bp_path = bad_bp_dir / 'latest.json'
+        bad_bp_path.write_text(json.dumps({'title': 'Incomplete BP'}), encoding='utf-8')
+        r5 = self._run_hook(
+            AGY_HOOK,
+            {'toolCall': {'name': 'write_file', 'args': {'Path': str(bad_bp_path)}}},
+            AGY_HOOK.parent.parent,
+        )
+        self.assertEqual(r5.returncode, 0, r5.stderr)
+        self.assertIn('FAILED', json.loads(r5.stdout).get('overwriteResult', ''))
+
+        prose = ' '.join(['Formalized mechanism with mathematical update rule, state transitions, and empirical diagnostics.'] * 2)
+        valid_bp = {
+            'title': 'Hook Valid Blueprint',
+            'source_idea_id': 'idea-good',
+            'source_version': 1,
+            'sections': [{'number': i, 'heading': f'S{i}', 'content': f'Section {i}: {prose}'} for i in range(1, 10)],
+            'sources': [{'path': 'ideas/idea-good/v001.json', 'reading_depth': 'structured_card', 'used_for': 'source card'}],
+            'writer_additions': ['Section 4 update equation'],
+            'unresolved': ['Out-of-distribution generalization'],
+            'core_mechanism_status': 'preserved',
+        }
+        self.store.save_blueprint(self.tdir, valid_bp, blueprint_id='bp-good')
+        good_bp_path = self.tdir / 'blueprints' / 'bp-good' / 'latest.json'
+        r6 = self._run_hook(
+            CC_HOOK,
+            {'tool_input': {'file_path': str(good_bp_path)}},
+            CC_HOOK.parent.parent,
+        )
+        self.assertEqual(r6.returncode, 0, r6.stderr)
+        self.assertIn('passed', json.loads(r6.stdout)['hookSpecificOutput']['additionalContext'])
+
     def test_unrelated_tracker_task_ignored_and_corrupt_json_overwrites_stale_hook(self):
         # Unrelated project with a coincidentally named task.json + reviews/fixture.json must NOT be touched
         tracker = self.root / 'tracker'

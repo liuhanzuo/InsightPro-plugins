@@ -6,6 +6,7 @@
   "properties": {
     "task_format": { "type": "string", "const": "insightpro.task.v1" },
     "task_id": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,95}$" },
+    "task_instance_id": { "type": "string" },
     "question": { "type": "string", "minLength": 1 },
     "scope": { "type": "string" },
     "mode": { "type": "string", "enum": ["strict_single", "native_research", "native_multi"] },
