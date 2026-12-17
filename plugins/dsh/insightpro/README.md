@@ -1,6 +1,6 @@
 # InsightPro Native Plugins
 
-**Harness-agnostic Core · Harness-native Execution** (`v0.4.0`)
+**Harness-agnostic Core · Harness-native Execution** (`v0.5.0`)
 
 `InsightPro-plugins` provides one shared scientific **Core** (Python 3.9+ standard library only, zero third-party dependencies, no nested agent orchestrators) packaged with thin host-native **Adapters** for:
 
@@ -8,6 +8,7 @@
 - **OpenAI Codex (`codex`)** — `plugins/codex/insightpro`
 - **Claude Code (`claude-code`)** — `plugins/claude-code/insightpro`
 - **DeepSeek Harness (`dsh`)** — `plugins/dsh/insightpro`
+- **Qoder (`qoder`)** — `plugins/qoder/insightpro`
 
 It connects your active coding/research session to the public read-only [InsightPro](https://lab.einsia.ai/insightpro) research library (`https://insightpro-api.einsia.ai`, no API key required) plus public scholarly indexes (arXiv, OpenAlex, Crossref, DataCite, Semantic Scholar), while maintaining an immutable actor-sharded evidence ledger and 3-layer validation.
 
@@ -15,7 +16,7 @@ It connects your active coding/research session to the public read-only [Insight
 
 ## Install & Quickstart
 
-Repository: `https://github.com/liuhanzuo/InsightPro-plugins` (default branch `main`, `v0.4.0`).
+Repository: `https://github.com/liuhanzuo/InsightPro-plugins` (default branch `main`, `v0.5.0`).
 
 ### Antigravity (`agy`)
 
@@ -84,6 +85,24 @@ dsh plugin --profile tui add ./plugins/dsh/insightpro
 
 Verify registration via `dsh --profile tui --dump-config` (the same works with `--profile headless`). The bundle registers a zero-dependency Cordis `SkillProvider` (`dsh-insightpro`) exposing the skill and resolved `cli_path` / `references_dir`.
 
+### Qoder (`qodercli`)
+
+Targets **Qoder CLI** (`qodercli`; Qoder IDE and Qoder Desktop share `.qoder-plugin/` discovery, which Qoder prioritizes ahead of `.claude-plugin/`, though `PostToolUse` hook validation here is wired and tested for `qodercli` `Write|Edit` + `additionalContext`). Install directly from GitHub (or from a local repo checkout with `qodercli plugins marketplace add .`):
+
+```bash
+qodercli plugins marketplace add liuhanzuo/InsightPro-plugins
+qodercli plugins install insightpro@insightpro
+```
+
+Validate or try locally without installing:
+
+```bash
+qodercli plugins validate ./plugins/qoder/insightpro --strict --json
+qodercli --plugin-dir ./plugins/qoder/insightpro
+```
+
+Includes `SKILL.md`, `hooks/hooks.json` (`PostToolUse` artifact validation via `${QODER_PLUGIN_ROOT}`), and native Qoder subagent guidance (`general-purpose`, `Explore`, `Plan`, `--worktree`). Note that headless `qodercli -p` execution and custom BYOK model testing require signing in to Qoder (`qodercli login` or `QODER_PERSONAL_ACCESS_TOKEN`).
+
 ---
 
 ## Single-Agent vs. Native Multi-Agent Workflows
@@ -92,7 +111,7 @@ InsightPro adapts to how you invoke the host harness without taking over your se
 
 1. **Direct Lookup**: Domain discovery (`domains`), mechanism/problem inspection (`semantic`, `search`, `entry`), and paper lookup (`paper`, `papers`) answer directly from verified outputs—no Idea Card boilerplate or export is forced.
 2. **Single-Session / Strict Single Ideation**: Initialize a workspace with `init-task`, run 3-checkpoint API + public literature cross-checks (`web-search`, `web-citing`, `web-fetch`), save Idea Cards (`save-idea`), run 3-layer deterministic checks (`validate`), and export (`export`).
-3. **Harness-Native Multi-Agent**: Use AGY `/swarm` / `/teamwork` / `invoke_subagent` (including AGY Orchestrator `Plan → Execute` models), Codex `spawn_agent` (including `gpt-6.2-sol` / `ultra` multi-thread runs), Claude `Agent` / Agent Teams, or DSH `subagent` / `workflow` / Team mode. Coordinators build self-contained child prompts with `worker-brief`:
+3. **Harness-Native Multi-Agent**: Use AGY `/swarm` / `/teamwork` / `invoke_subagent` (including AGY Orchestrator `Plan → Execute` models), Codex `spawn_agent` (including `gpt-6.2-sol` / `ultra` multi-thread runs), Claude `Agent` / Agent Teams, DSH `subagent` / `workflow` / Team mode, or Qoder built-in `Agent` (`general-purpose`, `Explore`, `Plan`) / `--worktree`. Coordinators build self-contained child prompts with `worker-brief`:
    - `--access shared-write`: Workers sharing writable storage log directly into isolated `evidence/shards/<actor>.jsonl` shards and locked `ideas/<id>/vNNN.json` versions.
    - `--access return-only`: Read-only or isolated-worktree workers run queries read-only and return structured JSON findings/drafts via native messaging for the parent coordinator to persist with `--actor` attribution and validate.
 
@@ -125,7 +144,7 @@ Running `insightpro_cli.py validate` evaluates three deterministic layers agains
 
 ```text
 core/
-  VERSION                          # Canonical Core & adapter version (0.4.0)
+  VERSION                          # Canonical Core & adapter version (0.5.0)
   metadata.json                    # Single source of truth for discovery metadata
   schemas/                         # Draft 2020-12 JSON Schemas
   insightpro_core/                 # Python 3.9+ stdlib Core (client, web, ledger, store, schema, validator, cli, hooks, __main__)
@@ -136,6 +155,7 @@ plugins/
   codex/insightpro/                # Codex adapter (.codex-plugin/plugin.json) + synced Core skill
   claude-code/insightpro/          # Claude Code adapter (.claude-plugin/plugin.json, hooks/) + synced Core skill
   dsh/insightpro/                  # DeepSeek Harness zero-dep Cordis ESM SkillProvider (`dsh-plugin-insightpro`) + synced Core skill
+  qoder/insightpro/                # Qoder adapter (.qoder-plugin/plugin.json, hooks/) + synced Core skill
 scripts/
   build.py                         # Syncs core/ into plugins/ in-place & updates all marketplaces (--check, --pin-dsh-commit)
   marketplace_config.json          # Git ref & pinned DSH bundle commit/timestamp for marketplace indexes
@@ -147,13 +167,14 @@ scripts/
   dist/insightpro.zip              # Deterministic AGY release zip archive
 .claude-plugin/marketplace.json    # Claude Code marketplace catalog
 .dsh/plugin-market-index.json      # DSH Format 1 plugin market index
+.qoder-plugin/marketplace.json     # Qoder marketplace catalog (prioritized ahead of .claude-plugin/)
 docs/
   ARCHITECTURE.md                  # Internal architecture & state invariants
   COMPATIBILITY.md                 # Per-harness test matrix, versions, and honest boundaries
   E2E_TEST_REPORT.md               # Live single/multi-agent, AGY Orchestrator, and Codex Ultra E2E report
 tests/
   unit/                            # Fast isolated Core unit & contract tests
-  integration/                     # Hooks, build consistency, and 4-harness CLI / marketplace tests
+  integration/                     # Hooks, build consistency, and 5-harness CLI / marketplace tests
 ```
 
 Sync plugins and test locally:

@@ -15,10 +15,25 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 
+def _resolve_qoder_cli():
+    for name in ('qodercli', 'qoder'):
+        found = shutil.which(name)
+        if found:
+            return found
+    for candidate in (
+        Path.home() / '.local' / 'bin' / 'qodercli',
+        Path.home() / '.qoder' / 'bin' / 'qodercli',
+    ):
+        if candidate.is_file() and os.access(candidate, os.X_OK):
+            return str(candidate)
+    return None
+
+
 AGY_BIN = shutil.which('agy')
 CODEX_BIN = shutil.which('codex')
 CLAUDE_BIN = shutil.which('claude')
 DSH_BIN = shutil.which('dsh')
+QODER_BIN = _resolve_qoder_cli()
 NODE_BIN = shutil.which('node')
 
 
@@ -220,6 +235,100 @@ console.log(JSON.stringify({{ format: parsed.format, name: plugin.name, version:
             out['target']['spec'],
             f'git+https://github.com/liuhanzuo/InsightPro-plugins.git#{mp_cfg["dshCommit"]}&path:/plugins/dsh/insightpro',
         )
+
+    @unittest.skipUnless(QODER_BIN, 'qodercli not installed')
+    def test_qoder_plugin_validate_and_isolated_marketplace_lifecycle(self):
+        expected_version = (ROOT / 'core' / 'VERSION').read_text(encoding='utf-8').strip()
+        qoder_plugin = PLUGINS / 'qoder' / 'insightpro'
+        proc = subprocess.run(
+            [QODER_BIN, 'plugins', 'validate', '--strict', '--json', str(qoder_plugin)],
+            capture_output=True,
+            text=True,
+            timeout=60,
+        )
+        self.assertEqual(proc.returncode, 0, f'{qoder_plugin}: {proc.stderr}\n{proc.stdout}')
+        val = json.loads(proc.stdout)
+        self.assertTrue(val.get('ok'), val)
+        rep = val['report']
+        self.assertTrue(rep.get('valid'), rep)
+        self.assertEqual(rep['target']['manifestPath'], '.qoder-plugin/plugin.json')
+        self.assertEqual(rep['plugin']['name'], 'insightpro')
+        self.assertEqual(rep['plugin']['version'], expected_version)
+        self.assertEqual(rep['summary']['errorCount'], 0, rep)
+        self.assertEqual(rep['summary']['warningCount'], 0, rep)
+        self.assertEqual([s['name'] for s in rep['resources']['skills']], ['insightpro'])
+        self.assertEqual(
+            [(h['event'], h['matcher'], h['type']) for h in rep['resources']['hooks']],
+            [('PostToolUse', 'Write|Edit', 'command')],
+        )
+
+        with tempfile.TemporaryDirectory() as tmp:
+            env = dict(os.environ, QODER_CONFIG_DIR=tmp, HOME=tmp)
+            cfg_args = ['--config-dir', tmp]
+
+            r_add_mp = subprocess.run(
+                [QODER_BIN, *cfg_args, 'plugins', 'marketplace', 'add', str(ROOT)],
+                capture_output=True,
+                text=True,
+                env=env,
+                timeout=60,
+            )
+            self.assertEqual(r_add_mp.returncode, 0, r_add_mp.stderr + r_add_mp.stdout)
+
+            r_install = subprocess.run(
+                [QODER_BIN, *cfg_args, 'plugins', 'install', 'insightpro@insightpro', '--json'],
+                capture_output=True,
+                text=True,
+                env=env,
+                timeout=60,
+            )
+            self.assertEqual(r_install.returncode, 0, r_install.stderr + r_install.stdout)
+            inst_out = json.loads(r_install.stdout)
+            self.assertTrue(inst_out.get('ok'), inst_out)
+            self.assertEqual(inst_out.get('version'), expected_version)
+
+            r_list = subprocess.run(
+                [QODER_BIN, *cfg_args, 'plugins', 'list', '--json'],
+                capture_output=True,
+                text=True,
+                env=env,
+                timeout=60,
+            )
+            self.assertEqual(r_list.returncode, 0, r_list.stderr + r_list.stdout)
+            listed = json.loads(r_list.stdout)
+            entry = next((p for p in listed if p.get('id') == 'insightpro@insightpro'), None)
+            self.assertIsNotNone(entry, listed)
+            self.assertEqual(entry.get('version'), expected_version)
+            self.assertEqual(entry.get('displayName'), 'InsightPro')
+            self.assertTrue((Path(entry['installPath']) / '.qoder-plugin' / 'plugin.json').is_file())
+
+            r_skills = subprocess.run(
+                [QODER_BIN, *cfg_args, 'skills', 'list', '--all'],
+                capture_output=True,
+                text=True,
+                env=env,
+                timeout=60,
+            )
+            self.assertEqual(r_skills.returncode, 0, r_skills.stderr + r_skills.stdout)
+            self.assertIn('insightpro:insightpro', r_skills.stdout)
+
+            r_rm_plug = subprocess.run(
+                [QODER_BIN, *cfg_args, 'plugins', 'uninstall', 'insightpro@insightpro', '--json'],
+                capture_output=True,
+                text=True,
+                env=env,
+                timeout=60,
+            )
+            self.assertEqual(r_rm_plug.returncode, 0, r_rm_plug.stderr + r_rm_plug.stdout)
+
+            r_rm_mp = subprocess.run(
+                [QODER_BIN, *cfg_args, 'plugins', 'marketplace', 'remove', 'insightpro'],
+                capture_output=True,
+                text=True,
+                env=env,
+                timeout=60,
+            )
+            self.assertEqual(r_rm_mp.returncode, 0, r_rm_mp.stderr + r_rm_mp.stdout)
 
 if __name__ == '__main__':
     unittest.main()

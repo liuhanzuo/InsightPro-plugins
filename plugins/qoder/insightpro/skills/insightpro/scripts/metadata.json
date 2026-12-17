@@ -1,0 +1,26 @@
+{
+  "name": "insightpro",
+  "displayName": "InsightPro",
+  "description": "Access the InsightPro AI research library (query live counts via `stats`) to find research domains, search distilled insights and open problems, inspect source papers, and run single-agent or harness-native multi-agent research ideation with evidence ledgers and three-layer validation.",
+  "shortDescription": "Research domains, insights, problems, papers, and validated ideation",
+  "longDescription": "InsightPro condenses ten years of AI literature into semantically indexed research domains with distilled insights (mechanisms and applicability conditions), open problems, and source paper cards. Locate domains, inspect captured evidence, and generate novelty-checked Idea Cards with harness-native workflows.",
+  "author": {
+    "name": "liuhanzuo"
+  },
+  "homepage": "https://lab.einsia.ai/insightpro",
+  "repository": "https://github.com/liuhanzuo/InsightPro-plugins",
+  "license": "MIT",
+  "keywords": [
+    "research",
+    "literature",
+    "idea-generation",
+    "scientific-discovery",
+    "insights",
+    "papers"
+  ],
+  "suggestedPrompts": [
+    "Use InsightPro to find which research domains and open problems match calibrating uncertainty in LLM agents",
+    "Look up InsightPro insights on adaptive computation termination and summarize when they work or fail",
+    "Run InsightPro ideation on improving KV-cache eviction without degrading long-horizon reasoning"
+  ]
+}
