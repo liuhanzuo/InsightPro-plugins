@@ -11,6 +11,7 @@ Usage:
 import argparse
 import hashlib
 import json
+import os
 from pathlib import Path
 import re
 import shutil
@@ -36,10 +37,12 @@ TARGETS = {
     'codex': PLUGINS / 'codex' / 'insightpro',
     'claude-code': PLUGINS / 'claude-code' / 'insightpro',
     'dsh': PLUGINS / 'dsh' / 'insightpro',
+    'qoder': PLUGINS / 'qoder' / 'insightpro',
 }
 
 MARKETPLACE_PATHS = (
     '.claude-plugin/marketplace.json',
+    '.qoder-plugin/marketplace.json',
     '.agents/plugins/marketplace.json',
     '.agents/plugins.json',
     '.antigravity-plugin/marketplace.json',
@@ -49,6 +52,20 @@ MARKETPLACE_PATHS = (
 
 COMMIT_SHA_RE = re.compile(r'^[0-9a-f]{40}$')
 IGNORE_PATTERNS = shutil.ignore_patterns('__pycache__', '*.pyc', '*.pyo', '.DS_Store')
+
+
+def _ensure_no_symlinks(path, label):
+    """Reject symlinks inside source or target plugin directories."""
+    if path.is_symlink():
+        raise ValueError(f'Symlinked {label} path is not allowed: {path}')
+    if not path.is_dir():
+        return
+    for root, dirs, files in os.walk(path, followlinks=False):
+        root_p = Path(root)
+        for name in dirs + files:
+            candidate = root_p / name
+            if candidate.is_symlink():
+                raise ValueError(f'Symlinked {label} entry is not allowed: {candidate}')
 
 
 def load_core_metadata():
@@ -216,6 +233,7 @@ def sync_core_skill_and_scripts(skill_dst, harness, meta):
 def sync_target(harness, dst_dir, meta):
     if not dst_dir.is_dir():
         raise FileNotFoundError(f'Missing plugin adapter directory for {harness}: {dst_dir}')
+    _ensure_no_symlinks(dst_dir, f'{harness} plugin directory')
 
     if harness == 'agy':
         stamp_manifest(
@@ -242,6 +260,15 @@ def sync_target(harness, dst_dir, meta):
 
     elif harness == 'claude-code':
         stamp_manifest(dst_dir / '.claude-plugin' / 'plugin.json', meta)
+        for py in (dst_dir / 'hooks').glob('*.py'):
+            py.chmod(0o755)
+
+    elif harness == 'qoder':
+        stamp_manifest(
+            dst_dir / '.qoder-plugin' / 'plugin.json',
+            meta,
+            extra_updates=lambda d: d.update({'displayName': meta['displayName']}) if 'displayName' in d else None,
+        )
         for py in (dst_dir / 'hooks').glob('*.py'):
             py.chmod(0o755)
 
@@ -326,6 +353,27 @@ def sync_marketplaces(root_dir=ROOT, plugins_root=PLUGINS, meta=None, mp_cfg=Non
                 {
                     'name': meta['name'],
                     'source': './plugins/claude-code/insightpro',
+                    'version': CORE_VERSION,
+                    'description': meta['shortDescription'],
+                }
+            ],
+        },
+    )
+
+    qoder_mp = root_dir / '.qoder-plugin' / 'marketplace.json'
+    write_json(
+        qoder_mp,
+        {
+            'name': meta['name'],
+            'owner': {'name': meta['author']['name']},
+            'metadata': {
+                'description': meta['shortDescription'],
+                'version': CORE_VERSION,
+            },
+            'plugins': [
+                {
+                    'name': meta['name'],
+                    'source': './plugins/qoder/insightpro',
                     'version': CORE_VERSION,
                     'description': meta['shortDescription'],
                 }
@@ -507,6 +555,7 @@ def pin_dsh_commit(config_path=MARKETPLACE_CONFIG_PATH):
 
 
 def build_all(plugins_root=PLUGINS, root_dir=ROOT):
+    _ensure_no_symlinks(CORE, 'core')
     meta = load_core_metadata()
     mp_cfg = load_marketplace_config()
     for harness, target in TARGETS.items():
@@ -528,6 +577,7 @@ def _snapshot_tree(base_dir):
 
 
 def check_all():
+    _ensure_no_symlinks(CORE, 'core')
     meta = load_core_metadata()
     mp_cfg = load_marketplace_config()
     with tempfile.TemporaryDirectory() as tmp:
@@ -538,6 +588,7 @@ def check_all():
 
         # Copy only hand-written adapter files into temp targets, then sync Core fresh
         for harness, live_dir in TARGETS.items():
+            _ensure_no_symlinks(live_dir, f'{harness} plugin directory')
             tmp_dst = tmp_plugins / live_dir.relative_to(PLUGINS)
             tmp_dst.mkdir(parents=True, exist_ok=True)
             for p in sorted(live_dir.rglob('*')):
@@ -579,7 +630,7 @@ def check_all():
             for m in mismatches:
                 print(f'  - {m}', file=sys.stderr)
             return 1
-        print('All 4 harness packages and marketplaces match core/ + adapter manifests.')
+        print(f'All {len(TARGETS)} harness packages and marketplaces match core/ + adapter manifests.')
         return 0
 
 
@@ -600,7 +651,7 @@ def main():
         print(f'Pinned DSH market index to {sha} (publishTimestamp={ts})')
         return 0
     build_all()
-    print(f'Synced 4 harness packages (v{CORE_VERSION}) and all marketplaces in {PLUGINS}')
+    print(f'Synced {len(TARGETS)} harness packages (v{CORE_VERSION}) and all marketplaces in {PLUGINS}')
     return 0
 
 

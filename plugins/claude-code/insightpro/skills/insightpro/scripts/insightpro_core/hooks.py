@@ -1,40 +1,63 @@
-"""Core lifecycle hook handler shared by AGY and Claude Code thin adapter wrappers."""
+"""Core lifecycle hook handler shared by AGY, Claude Code, and Qoder thin adapter wrappers."""
 import os
 from pathlib import Path
-import re
 
 from . import CORE_VERSION, SCHEMA_VERSION
 from .artifacts.store import TaskStore
-from .utils import read_json, utc_now
+from .utils import ensure_within, read_json, utc_now
 from .validation.validator import SCOPE_DISCLAIMER, validate_blueprint, validate_idea, validate_review
 
-_VERSION_RE = re.compile(r'^v(\d{3,})\.json$')
+
+def _has_symlink_to(start_path, stop_dir):
+    """Return True if start_path or any ancestor up to and including stop_dir is a symlink."""
+    cur = start_path
+    while True:
+        if cur.is_symlink():
+            return True
+        if cur == stop_dir:
+            return False
+        parent = cur.parent
+        if parent == cur:
+            return True
+        cur = parent
 
 
 def detect_task_artifact(file_path):
-    """Identify an InsightPro task idea or review JSON only inside an authentic InsightPro task workspace."""
+    """Identify an InsightPro task idea, blueprint, or review JSON only inside an authentic task workspace."""
     if not file_path:
         return None
-    abs_file = os.path.abspath(str(file_path))
-    if os.path.islink(abs_file):
-        return None
-    p = Path(abs_file).resolve()
-    if p.suffix.lower() != '.json' or not p.is_file():
+    raw_p = Path(os.path.abspath(str(file_path)))
+    if raw_p.suffix.lower() != '.json':
         return None
 
-    if p.parent.parent.name == 'ideas':
-        task_dir = p.parents[2]
-        if TaskStore.is_insightpro_task_dir(task_dir):
-            return task_dir, 'idea', p
-    if p.parent.parent.name == 'blueprints':
-        task_dir = p.parents[2]
-        if TaskStore.is_insightpro_task_dir(task_dir):
-            return task_dir, 'blueprint', p
-    if p.parent.name == 'reviews':
-        task_dir = p.parents[1]
-        if TaskStore.is_insightpro_task_dir(task_dir):
-            return task_dir, 'review', p
-    return None
+    kind = None
+    raw_task_dir = None
+    if raw_p.parent.parent.name == 'ideas':
+        kind = 'idea'
+        raw_task_dir = raw_p.parents[2]
+    elif raw_p.parent.parent.name == 'blueprints':
+        kind = 'blueprint'
+        raw_task_dir = raw_p.parents[2]
+    elif raw_p.parent.name == 'reviews':
+        kind = 'review'
+        raw_task_dir = raw_p.parents[1]
+    else:
+        return None
+
+    if _has_symlink_to(raw_p, raw_task_dir.parent):
+        return None
+    if not TaskStore.is_insightpro_task_dir(raw_task_dir):
+        return None
+
+    task_dir = raw_task_dir.resolve()
+    p = raw_p.resolve()
+    try:
+        ensure_within(p, task_dir)
+    except ValueError:
+        return None
+    if not p.is_file():
+        return None
+    return task_dir, kind, p
 
 
 def handle_post_write(file_path):
@@ -48,7 +71,13 @@ def handle_post_write(file_path):
     meta = store.load_task(task_dir)
     live_gen = meta.get('evidence_generation', 1)
     payload = read_json(target_path, default=None)
-    if payload is None:
+    if payload is None or not isinstance(payload, dict):
+        err_code = 'INVALID_JSON' if payload is None else 'INVALID_ARTIFACT_TYPE'
+        err_msg = (
+            f'{target_path.name} is not valid JSON'
+            if payload is None
+            else f'{target_path.name} must contain a JSON object'
+        )
         fail_report = {
             'ok': False,
             'status': 'fail',
@@ -61,7 +90,7 @@ def handle_post_write(file_path):
             'schema_version': SCHEMA_VERSION,
             'artifact_kind': kind,
             'file': str(target_path),
-            'errors': [{'layer': 'L1', 'code': 'INVALID_JSON', 'message': f'{target_path.name} is not valid JSON'}],
+            'errors': [{'layer': 'L1', 'code': err_code, 'message': err_msg}],
             'warnings': [],
             'evidence_summary': {},
             'scope_disclaimer': SCOPE_DISCLAIMER,
@@ -70,21 +99,13 @@ def handle_post_write(file_path):
         return {
             **fail_report,
             'report_path': str(report_path) if report_path else None,
-            'summary': f'InsightPro validation FAILED for {target_path.name}: invalid JSON.',
+            'summary': f'InsightPro validation FAILED for {target_path.name}: {err_msg}.',
         }
 
     if kind == 'idea':
-        m = _VERSION_RE.match(target_path.name)
-        if m:
-            report = validate_idea(task_dir, target_path.parent.name, version=int(m.group(1)), update_store_status=False)
-        else:
-            report = validate_idea(task_dir, payload, update_store_status=False)
+        report = validate_idea(task_dir, payload, update_store_status=False)
     elif kind == 'blueprint':
-        m = _VERSION_RE.match(target_path.name)
-        if m:
-            report = validate_blueprint(task_dir, target_path.parent.name, version=int(m.group(1)), update_store_status=False)
-        else:
-            report = validate_blueprint(task_dir, payload, update_store_status=False)
+        report = validate_blueprint(task_dir, payload, update_store_status=False)
     else:
         report = validate_review(task_dir, payload)
 

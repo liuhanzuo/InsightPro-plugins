@@ -16,6 +16,7 @@ HARNESSES = {
     'codex': PLUGINS / 'codex' / 'insightpro',
     'claude-code': PLUGINS / 'claude-code' / 'insightpro',
     'dsh': PLUGINS / 'dsh' / 'insightpro',
+    'qoder': PLUGINS / 'qoder' / 'insightpro',
 }
 
 
@@ -46,6 +47,10 @@ class PackagingTests(unittest.TestCase):
             json.loads((HARNESSES['claude-code'] / '.claude-plugin' / 'plugin.json').read_text())['version'],
             expected_version,
         )
+        self.assertEqual(
+            json.loads((HARNESSES['qoder'] / '.qoder-plugin' / 'plugin.json').read_text())['version'],
+            expected_version,
+        )
         self.assertEqual(json.loads((HARNESSES['dsh'] / 'package.json').read_text())['version'], expected_version)
 
     def test_no_nested_clis_custom_agents_or_legacy_hosts(self):
@@ -67,7 +72,7 @@ class PackagingTests(unittest.TestCase):
             self.assertEqual(manifest['adapter'], harness)
             self.assertIn('source_tree_sha256', manifest)
             self.assertTrue((pdir / 'skills' / 'insightpro' / 'resources' / 'skill_metadata.json').is_file())
-            if harness == 'claude-code':
+            if harness in ('claude-code', 'qoder'):
                 self.assertNotIn('allowed-tools:', skill_md.read_text(encoding='utf-8'))
             for rel, expected_sha in manifest['files'].items():
                 actual_sha = hashlib.sha256((pdir / rel).read_bytes()).hexdigest()
@@ -100,12 +105,16 @@ class PackagingTests(unittest.TestCase):
 
         expected_version = (CORE / 'VERSION').read_text(encoding='utf-8').strip()
 
-        # Claude Code
-        cm = json.loads((ROOT / '.claude-plugin' / 'marketplace.json').read_text())
-        csrc = cm['plugins'][0]['source']
-        self.assertEqual(csrc, './plugins/claude-code/insightpro')
-        self.assertEqual(cm['plugins'][0]['version'], expected_version)
-        self.assertTrue((ROOT / csrc / '.claude-plugin' / 'plugin.json').is_file())
+        # Claude Code & Qoder
+        for mp_rel, plugin_rel, manifest_dir in (
+            ('.claude-plugin/marketplace.json', './plugins/claude-code/insightpro', '.claude-plugin'),
+            ('.qoder-plugin/marketplace.json', './plugins/qoder/insightpro', '.qoder-plugin'),
+        ):
+            cm = json.loads((ROOT / mp_rel).read_text())
+            csrc = cm['plugins'][0]['source']
+            self.assertEqual(csrc, plugin_rel, mp_rel)
+            self.assertEqual(cm['plugins'][0]['version'], expected_version, mp_rel)
+            self.assertTrue((ROOT / csrc / manifest_dir / 'plugin.json').is_file(), mp_rel)
 
         # Codex
         xm = json.loads((ROOT / '.agents' / 'plugins' / 'marketplace.json').read_text())
