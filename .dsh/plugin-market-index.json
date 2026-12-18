@@ -61,11 +61,11 @@
       "versions": [
         {
           "version": "0.6.0",
-          "publishTimestamp": 1797559189,
+          "publishTimestamp": 1797559693,
           "source": {
             "type": "git",
             "url": "https://github.com/liuhanzuo/InsightPro-plugins",
-            "commit": "9bd9c43a08681fd469e7124929163b04976664ba",
+            "commit": "821b4b09241da5da384f47aeac85aa48e0039a47",
             "path": "plugins/dsh/insightpro"
           },
           "engines": {

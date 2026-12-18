@@ -3,7 +3,7 @@
   "schema_version": "1.0.0",
   "adapter": "qoder",
   "adapter_version": "0.6.0",
-  "source_tree_sha256": "0637dc2003e52d3c1bc68184016c5b3c85560e08c4bacb2a3f5622bab158fe05",
+  "source_tree_sha256": "b154e0b97c8d4ec3c13fdf3573367d0e6db08189d74c9f40c990aed385982463",
   "files": {
     ".qoder-plugin/plugin.json": "bf50614a12f3ea39d84fde527ef27d25a99e16c9f6bc095050bc3e9b7b0f210e",
     "LICENSE": "065d8cdd099d0d069cceafcfbee435d9b9e67cf9e7e072e4dd7b66b1aa17386f",
