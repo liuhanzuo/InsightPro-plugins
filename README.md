@@ -117,10 +117,84 @@ InsightPro adapts to how you invoke the host harness without taking over your se
 
 ---
 
+## Build & Use a Local Knowledge Base (`--kb`)
+
+Build fast, low-cost local InsightPro SQLite knowledge bases (currently supported on **macOS and Linux**) from your own downloaded papers for domains not yet covered by the remote library—then query them directly via `--kb` or combine them with the public library via `--federate`.
+
+- **Supported inputs (`--input <path>`, repeatable)**: `.pdf` files, LaTeX source directories or `.tar.gz` / `.tgz` / `.tar` / `.gz` / `.zip` archives (including arXiv `/e-print/` bundles), and optional `.bib` / `.jsonl` sidecar metadata.
+- **CLI path**: Run commands with `python3 core/insightpro_cli.py` from a repo checkout (or `python3 scripts/insightpro_cli.py` inside an installed plugin skill directory). Full details live in [`core/skills/insightpro/references/local-kb.md`](https://github.com/liuhanzuo/InsightPro-plugins/blob/main/core/skills/insightpro/references/local-kb.md).
+
+### Option A — Direct LLM API Build (`kb build`)
+
+Uses zero-dependency stdlib HTTP against OpenAI Responses, OpenAI Chat Completions, or Anthropic Messages APIs with atomic resume checkpoints under `<kb_dir>/build/`:
+
+```bash
+# Initial build (optionally pass --llm-reduce-model <model> and --embed for dense vectors)
+python3 core/insightpro_cli.py kb build /path/to/my-kb \
+  --input /path/to/papers_or_archives \
+  --domain recsys --name "Recommender Systems" \
+  --llm-provider openai-responses --llm-model gpt-4o-mini \
+  --llm-workers 16
+
+# Incrementally add new papers (preserves existing entry IDs & cached clusters)
+python3 core/insightpro_cli.py kb build /path/to/my-kb \
+  --input /path/to/new_papers --add
+
+# Deterministic offline mode (no LLM API calls, zero cost)
+python3 core/insightpro_cli.py kb build /path/to/my-kb \
+  --input /path/to/papers --domain recsys --mode heuristic
+```
+
+### Option B — Host-Agent Batch Mode (`kb prepare-batch` / `kb ingest-batch`, No Extra API Key)
+
+Let the CLI handle PDF/TeX parsing, digest packing, pre-clustering, JSON Schema checks, and SQLite/FTS5 compilation while your active coding agent fills compact JSON shards (`build/batches/*.out.json`):
+
+```bash
+# 1. Extract & digest papers into Map shards (build/batches/map_*.in.json)
+python3 core/insightpro_cli.py kb prepare-batch /path/to/my-kb \
+  --input /path/to/papers --domain recsys --name "Recommender Systems" --shard-size 5
+
+# 2. (Your active host agent writes schema-valid map_*.out.json shards), then ingest:
+python3 core/insightpro_cli.py kb ingest-batch /path/to/my-kb
+
+# 3. Prepare Reduce cluster shards (build/batches/reduce_*.in.json)
+python3 core/insightpro_cli.py kb prepare-batch /path/to/my-kb --stage reduce --shard-size 5
+
+# 4. (Host agent writes reduce_*.out.json), then compile kb.sqlite & kb.json atomically:
+python3 core/insightpro_cli.py kb ingest-batch /path/to/my-kb
+
+# 5. Verify integrity (manifest, ENTRY_ID_RE, FTS5, cursors) & check checkpoints anytime:
+python3 core/insightpro_cli.py kb inspect /path/to/my-kb --check
+python3 core/insightpro_cli.py kb status /path/to/my-kb
+```
+
+Pass `--add` to `kb prepare-batch` when appending new papers later to process only delta papers and affected clusters.
+
+### Run Local or Federated Autoresearch & Optional HTTP Server
+
+Pass `--kb <dir>` (or set `INSIGHTPRO_KB_PATH`), and add `--federate` (or set `INSIGHTPRO_KB_FEDERATE=1`) to combine local entries with the public InsightPro API:
+
+```bash
+# Hybrid local + remote semantic retrieval
+python3 core/insightpro_cli.py --kb /path/to/my-kb --federate semantic "popularity bias" --domain recsys
+
+# Initialize & run grounded autoresearch (use kb-fetch to read local full text)
+python3 core/insightpro_cli.py init-task --kb /path/to/my-kb --federate --domain recsys --question "How to mitigate exposure bias in sequential recommendation?"
+python3 core/insightpro_cli.py --kb /path/to/my-kb kb-fetch <paper_id|arxiv_id|kb_uri> --task-dir <task_dir> --actor main
+python3 core/insightpro_cli.py --kb /path/to/my-kb validate --task-dir <task_dir> --require-web-crosscheck
+
+# Optional: expose a read-only localhost /api/v1/* HTTP server (e.g., for external tools)
+python3 core/insightpro_cli.py kb serve /path/to/my-kb --host 127.0.0.1 --port 8765 --federate
+```
+
+> Note: Local `kb-fetch` captures verify local paper depth, while `validate --require-web-crosscheck` continues to require live public scholarly evidence (`web-search` / `web-fetch`).
+
+---
+
 ## Runtime Tips & Operational Notes
 
 - **Optional PDF extractors (`PyMuPDF`, `pypdf`, or `pdftotext`)**: `web-fetch` and local KB `kb build` / `kb prepare-batch` extract `.pdf` text using `PyMuPDF` (`fitz`) -> `pypdf` -> `pdftotext -layout` (`brew install poppler` on macOS, `apt install poppler-utils` on Debian/Ubuntu). If none is installed, `web-fetch` on a `.pdf` URL records a clean `parse_or_schema_error` retrieval failure (which downgrades `validate` from `verified` to `partial`) and advises reading the HTML or abstract page (`https://arxiv.org/html/<id>` or `/abs/<id>`) instead.
-- **Local Knowledge Bases (`--kb`) & federation (`--federate`)**: Build local InsightPro SQLite knowledge bases directly from downloaded PDFs and LaTeX source archives (`kb build` via stdlib OpenAI/Anthropic HTTP APIs, or provider-free `kb prepare-batch` / `kb ingest-batch` using your active host agent; `--add` for incremental paper additions; `kb serve` for optional localhost `/api/v1/*` HTTP). Pass `--kb <dir>` (and optional `--federate`) to run full local/federated autoresearch, while keeping `validate --require-web-crosscheck` strictly anchored on live public scholarly web verification.
+- **Local KB guardrails**: Full local `--kb` / `--federate` limits, archive safety checks, and `kb_origin` lock rules are documented in [Build & Use a Local Knowledge Base (`--kb`)](#build--use-a-local-knowledge-base---kb) and [`local-kb.md`](https://github.com/liuhanzuo/InsightPro-plugins/blob/main/core/skills/insightpro/references/local-kb.md).
 - **AGY Orchestrator (`gemini-pro-orchestrator-*`) & long headless runs**: Orchestrator models natively handle `Plan → Execute` handoffs and dispatch multi-round `invoke_subagent` workers without extra configuration. When running full multi-agent ideation headlessly via `agy -p`, pass a generous `--print-timeout` (or `--print-timeout 0` to wait until completion), or continue across turns with `agy --resume <conversation_id>`—all task shards, cards, and reviews under `.insightpro/tasks/<task_id>/` persist cleanly across turns.
 - **Codex multi-agent & `gpt-6.2-sol` (`ultra`)**: Native `spawn_agent` / `wait_agent` multi-thread workflows work out of the box with actor-sharded evidence when outbound network access is enabled (`-c sandbox_workspace_write.network_access=true`). For headless `codex exec` multi-agent runs, **omit `--ephemeral`** because subagent thread spawning requires rollout persistence on disk.
 
