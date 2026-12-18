@@ -1,6 +1,6 @@
 # InsightPro Native Plugins
 
-**Harness-agnostic Core · Harness-native Execution** (`v0.5.0`)
+**Harness-agnostic Core · Harness-native Execution** (`v0.6.0`)
 
 `InsightPro-plugins` provides one shared scientific **Core** (Python 3.9+ standard library only, zero third-party dependencies, no nested agent orchestrators) packaged with thin host-native **Adapters** for:
 
@@ -16,7 +16,7 @@ It connects your active coding/research session to the public read-only [Insight
 
 ## Install & Quickstart
 
-Repository: `https://github.com/liuhanzuo/InsightPro-plugins` (default branch `main`, `v0.5.0`).
+Repository: `https://github.com/liuhanzuo/InsightPro-plugins` (default branch `main`, `v0.6.0`).
 
 ### Antigravity (`agy`)
 
@@ -119,7 +119,8 @@ InsightPro adapts to how you invoke the host harness without taking over your se
 
 ## Runtime Tips & Operational Notes
 
-- **Optional `pdftotext` for PDF fetching**: `web-fetch` extracts `.pdf` content via `pdftotext` (`brew install poppler` on macOS, `apt install poppler-utils` on Debian/Ubuntu). If `pdftotext` is not installed, fetching a `.pdf` URL records a clean `parse_or_schema_error` retrieval failure (which downgrades `validate` from `verified` to `partial`) and advises reading the HTML or abstract page (`https://arxiv.org/html/<id>` or `/abs/<id>`) instead.
+- **Optional PDF extractors (`PyMuPDF`, `pypdf`, or `pdftotext`)**: `web-fetch` and local KB `kb build` / `kb prepare-batch` extract `.pdf` text using `PyMuPDF` (`fitz`) -> `pypdf` -> `pdftotext -layout` (`brew install poppler` on macOS, `apt install poppler-utils` on Debian/Ubuntu). If none is installed, `web-fetch` on a `.pdf` URL records a clean `parse_or_schema_error` retrieval failure (which downgrades `validate` from `verified` to `partial`) and advises reading the HTML or abstract page (`https://arxiv.org/html/<id>` or `/abs/<id>`) instead.
+- **Local Knowledge Bases (`--kb`) & federation (`--federate`)**: Build local InsightPro SQLite knowledge bases directly from downloaded PDFs and LaTeX source archives (`kb build` via stdlib OpenAI/Anthropic HTTP APIs, or provider-free `kb prepare-batch` / `kb ingest-batch` using your active host agent; `--add` for incremental paper additions; `kb serve` for optional localhost `/api/v1/*` HTTP). Pass `--kb <dir>` (and optional `--federate`) to run full local/federated autoresearch, while keeping `validate --require-web-crosscheck` strictly anchored on live public scholarly web verification.
 - **AGY Orchestrator (`gemini-pro-orchestrator-*`) & long headless runs**: Orchestrator models natively handle `Plan → Execute` handoffs and dispatch multi-round `invoke_subagent` workers without extra configuration. When running full multi-agent ideation headlessly via `agy -p`, pass a generous `--print-timeout` (or `--print-timeout 0` to wait until completion), or continue across turns with `agy --resume <conversation_id>`—all task shards, cards, and reviews under `.insightpro/tasks/<task_id>/` persist cleanly across turns.
 - **Codex multi-agent & `gpt-6.2-sol` (`ultra`)**: Native `spawn_agent` / `wait_agent` multi-thread workflows work out of the box with actor-sharded evidence when outbound network access is enabled (`-c sandbox_workspace_write.network_access=true`). For headless `codex exec` multi-agent runs, **omit `--ephemeral`** because subagent thread spawning requires rollout persistence on disk.
 
@@ -144,12 +145,12 @@ Running `insightpro_cli.py validate` evaluates three deterministic layers agains
 
 ```text
 core/
-  VERSION                          # Canonical Core & adapter version (0.5.0)
+  VERSION                          # Canonical Core & adapter version (0.6.0)
   metadata.json                    # Single source of truth for discovery metadata
-  schemas/                         # Draft 2020-12 JSON Schemas
-  insightpro_core/                 # Python 3.9+ stdlib Core (client, web, ledger, store, schema, validator, cli, hooks, __main__)
+  schemas/                         # Draft 2020-12 JSON Schemas (incl. kb_manifest, kb_paper_card, kb_synthesis_cluster)
+  insightpro_core/                 # Python 3.9+ stdlib Core (backend, kb/*, client, web, ledger, store, schema, validator, cli, hooks)
   insightpro_cli.py                # CLI entrypoint
-  skills/insightpro/               # Shared Soft Core SKILL.md, references/, and per-harness adapters/*.md
+  skills/insightpro/               # Shared Soft Core SKILL.md, references/ (incl. local-kb.md), and adapters/*.md
 plugins/
   agy/insightpro/                  # AGY adapter (plugin.json, hooks/, rules/) + synced Core skill
   codex/insightpro/                # Codex adapter (.codex-plugin/plugin.json) + synced Core skill

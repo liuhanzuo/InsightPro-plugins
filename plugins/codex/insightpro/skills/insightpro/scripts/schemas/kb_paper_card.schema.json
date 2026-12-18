@@ -1,0 +1,145 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "InsightPro Local KB Structured Paper Card",
+  "type": "object",
+  "required": [
+    "thesis",
+    "claim_type",
+    "research_object",
+    "problem",
+    "insight",
+    "technique",
+    "observations",
+    "assumptions",
+    "evaluation",
+    "boundaries",
+    "evidence",
+    "relations"
+  ],
+  "properties": {
+    "thesis": { "type": "string", "minLength": 1 },
+    "claim_type": {
+      "type": "string",
+      "enum": ["method", "empirical", "theory", "benchmark", "survey", "system", "other"]
+    },
+    "research_object": { "type": "string", "minLength": 1 },
+    "problem": {
+      "type": "object",
+      "required": ["statement", "why_hard", "why_it_matters", "prior_attempts", "scope"],
+      "properties": {
+        "statement": { "type": "string", "minLength": 1 },
+        "why_hard": { "type": ["string", "null"] },
+        "why_it_matters": { "type": ["string", "null"] },
+        "prior_attempts": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["approach", "why_insufficient"],
+            "properties": {
+              "approach": { "type": "string", "minLength": 1 },
+              "why_insufficient": { "type": "string", "minLength": 1 }
+            },
+            "additionalProperties": false
+          }
+        },
+        "scope": { "type": ["string", "null"] }
+      },
+      "additionalProperties": false
+    },
+    "insight": {
+      "type": "object",
+      "required": ["statement", "mechanism", "works_when", "fails_when", "transferable_to", "novelty_relative"],
+      "properties": {
+        "statement": { "type": "string", "minLength": 1 },
+        "mechanism": { "type": ["string", "null"] },
+        "works_when": { "type": ["string", "null"] },
+        "fails_when": { "type": ["string", "null"] },
+        "transferable_to": { "type": ["string", "null"] },
+        "novelty_relative": { "type": ["string", "null"] }
+      },
+      "additionalProperties": false
+    },
+    "technique": {
+      "type": "object",
+      "required": ["name", "role", "depends_on"],
+      "properties": {
+        "name": { "type": ["string", "null"] },
+        "role": { "type": ["string", "null"] },
+        "depends_on": {
+          "type": "array",
+          "items": { "type": "string" }
+        }
+      },
+      "additionalProperties": false
+    },
+    "observations": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["kind", "what", "value", "setting"],
+        "properties": {
+          "kind": { "type": "string", "enum": ["measured", "analytical", "qualitative", "other"] },
+          "what": { "type": "string", "minLength": 1 },
+          "value": { "type": ["string", "null"] },
+          "setting": { "type": ["string", "null"] }
+        },
+        "additionalProperties": false
+      }
+    },
+    "assumptions": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["text", "explicit"],
+        "properties": {
+          "text": { "type": "string", "minLength": 1 },
+          "explicit": { "type": "boolean" }
+        },
+        "additionalProperties": false
+      }
+    },
+    "evaluation": {
+      "type": "object",
+      "required": ["setting", "baselines", "metrics", "headline_result", "ablations"],
+      "properties": {
+        "setting": { "type": ["string", "null"] },
+        "baselines": { "type": "array", "items": { "type": "string" } },
+        "metrics": { "type": "array", "items": { "type": "string" } },
+        "headline_result": { "type": ["string", "null"] },
+        "ablations": { "type": "array", "items": { "type": "string" } }
+      },
+      "additionalProperties": false
+    },
+    "boundaries": {
+      "type": "array",
+      "items": { "type": "string" }
+    },
+    "evidence": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["field", "quote"],
+        "properties": {
+          "field": { "type": "string", "minLength": 1 },
+          "quote": { "type": "string", "minLength": 1 }
+        },
+        "additionalProperties": false
+      }
+    },
+    "relations": {
+      "type": "object",
+      "required": ["builds_on", "compares_against", "claims_to_contradict"],
+      "properties": {
+        "builds_on": { "type": "array", "items": { "type": "string" } },
+        "compares_against": { "type": "array", "items": { "type": "string" } },
+        "claims_to_contradict": { "type": "array", "items": { "type": "string" } }
+      },
+      "additionalProperties": false
+    },
+    "keywords": {
+      "type": "array",
+      "items": { "type": "string" }
+    }
+  },
+  "additionalProperties": true
+}

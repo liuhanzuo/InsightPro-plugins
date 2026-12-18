@@ -33,9 +33,72 @@ class EvidenceIntegrityError(ValueError):
 
 ARXIV_HOSTS = frozenset({'arxiv.org', 'www.arxiv.org', 'export.arxiv.org'})
 DOI_HOSTS = frozenset({'doi.org', 'www.doi.org', 'dx.doi.org'})
+KB_UID_RE = re.compile(r'^[a-z0-9][a-z0-9-]{0,47}$')
 _ARXIV_MODERN_RE = re.compile(r'^(?P<base>\d{4}\.\d{4,5})(?:v(?P<ver>\d+))?$', re.I)
 _ARXIV_LEGACY_RE = re.compile(r'^(?P<archive>[a-z-]+)(?:\.[a-z]{2})?/(?P<num>\d{7})(?:v(?P<ver>\d+))?$', re.I)
 DOI_RE = re.compile(r'^10\.\d{4,9}/\S+$')
+
+
+def parse_knowledge_origin(raw):
+    """Parse an HTTP(S) base URL or `kb://<kb_uid>` origin into `(scheme, netloc)`, or return None."""
+    if not raw or not isinstance(raw, str):
+        return None
+    text = raw.strip()
+    if not text:
+        return None
+    try:
+        parts = urlsplit(text)
+    except ValueError:
+        return None
+    scheme = (parts.scheme or '').lower()
+    if scheme in ('http', 'https'):
+        http_parts = _safe_http_urlsplit(text)
+        if http_parts is None:
+            return None
+        return (http_parts.scheme.lower(), http_parts.netloc.lower())
+    if scheme == 'kb':
+        netloc = (parts.netloc or '').lower()
+        if (
+            not netloc
+            or ':' in netloc
+            or parts.username
+            or parts.password
+            or parts.fragment
+            or '..' in (parts.path or '')
+            or not KB_UID_RE.fullmatch(netloc)
+        ):
+            return None
+        return ('kb', netloc)
+    return None
+
+
+def expected_origins_for_task(meta):
+    """Return deduplicated allowed knowledge origin strings from a `task.json` metadata dict."""
+    if not isinstance(meta, dict):
+        return []
+    raw_list = []
+    explicit = meta.get('allowed_api_origins')
+    clean_explicit = [x.strip() for x in explicit if isinstance(x, str) and x.strip()] if isinstance(explicit, list) else []
+    if clean_explicit:
+        raw_list.extend(clean_explicit)
+    else:
+        kb_origin = meta.get('kb_origin')
+        api_base = meta.get('api_base_url')
+        kb_mode = meta.get('kb_mode')
+        if isinstance(kb_origin, str) and kb_origin.strip():
+            raw_list.append(kb_origin.strip())
+            if kb_mode == 'federated' and isinstance(api_base, str) and api_base.strip():
+                raw_list.append(api_base.strip())
+        elif isinstance(api_base, str) and api_base.strip():
+            raw_list.append(api_base.strip())
+    out = []
+    seen = set()
+    for item in raw_list:
+        s = item.strip().rstrip('/')
+        if s and s not in seen:
+            seen.add(s)
+            out.append(s)
+    return out
 
 
 def _safe_http_urlsplit(raw):
@@ -61,10 +124,16 @@ def _safe_http_urlsplit(raw):
 
 
 def normalize_url_for_match(url):
-    """Canonicalize an HTTP(S) URL cleanly for paper/source matching.
+    """Canonicalize an HTTP(S) or `kb://<kb_uid>` URL cleanly for paper/source matching.
 
     http and https count as the same source: indexes return http links that the fetcher reads over https.
     """
+    kb_orig = parse_knowledge_origin(url)
+    if kb_orig is not None and kb_orig[0] == 'kb':
+        parts = urlsplit(str(url).strip())
+        path = (parts.path or '').rstrip('/')
+        query = f'?{parts.query}' if parts.query else ''
+        return f'kb://{kb_orig[1]}{path}{query}'
     parts = _safe_http_urlsplit(url)
     if parts is None:
         return ''
@@ -640,7 +709,24 @@ def _collect_shard_files(task_path):
     return files
 
 
-def read_all_records(task_dir, expected_base_url=None):
+def _resolve_allowed_origin_set(expected_base_url=None, allowed_origins=None):
+    """Build `(origin_tuples_set, raw_origin_labels)` failing closed on unparseable expected origins."""
+    raw_list = list(allowed_origins) if allowed_origins is not None else ([expected_base_url] if expected_base_url else [])
+    origin_set = set()
+    labels = []
+    for item in raw_list:
+        if not item:
+            continue
+        labels.append(str(item))
+        parsed = parse_knowledge_origin(str(item))
+        if parsed is not None:
+            origin_set.add(parsed)
+        else:
+            origin_set.add(('__invalid__', str(item)))
+    return origin_set, labels
+
+
+def read_all_records(task_dir, expected_base_url=None, *, allowed_origins=None):
     """Read and integrity-check authoritative shard logs strictly against content snapshots."""
     task_path = Path(task_dir).resolve()
     ensure_within(task_path, task_path)
@@ -668,10 +754,9 @@ def read_all_records(task_dir, expected_base_url=None):
         except ValueError as exc:
             errors.append(f'RESPONSES_PATH_ERROR: {exc}')
 
-    expected_origin = None
-    if expected_base_url:
-        parsed_exp = urlsplit(expected_base_url)
-        expected_origin = (parsed_exp.scheme.lower(), parsed_exp.netloc.lower())
+    expected_origins, expected_labels = _resolve_allowed_origin_set(
+        expected_base_url=expected_base_url, allowed_origins=allowed_origins
+    )
 
     seen_attempts = {}
     seen_ids = {}
@@ -715,9 +800,10 @@ def read_all_records(task_dir, expected_base_url=None):
             encoded = json.dumps(row, sort_keys=True, separators=(',', ':'))
 
             if src_type == 'insightpro_api':
-                url_parts = urlsplit(str(row.get('url') or ''))
-                if expected_origin and (url_parts.scheme.lower(), url_parts.netloc.lower()) != expected_origin:
-                    errors.append(f'ORIGIN_MISMATCH ({rel_src}:{lineno}): {row.get("url")} != {expected_base_url}')
+                row_origin = parse_knowledge_origin(str(row.get('url') or ''))
+                if expected_origins and row_origin not in expected_origins:
+                    exp_desc = expected_base_url or ', '.join(expected_labels)
+                    errors.append(f'ORIGIN_MISMATCH ({rel_src}:{lineno}): {row.get("url")} != {exp_desc}')
                     row_valid = False
                 if not row.get('request_id') or not row.get('at') or not row.get('sha256'):
                     errors.append(f'API_EVIDENCE_INCOMPLETE ({rel_src}:{lineno}): missing request_id, at, or sha256')
@@ -729,6 +815,12 @@ def read_all_records(task_dir, expected_base_url=None):
                     continue
                 seen_attempts[attempt_key] = encoded
             else:
+                if src_type == 'paper':
+                    row_origin = parse_knowledge_origin(str(row.get('url') or ''))
+                    if row_origin is not None and row_origin[0] == 'kb' and expected_origins and row_origin not in expected_origins:
+                        exp_desc = expected_base_url or ', '.join(expected_labels)
+                        errors.append(f'ORIGIN_MISMATCH ({rel_src}:{lineno}): {row.get("url")} != {exp_desc}')
+                        row_valid = False
                 if ev_id in seen_ids:
                     if seen_ids[ev_id] != encoded:
                         errors.append(f'CONFLICTING_EVIDENCE_ID ({rel_src}:{lineno}): {ev_id}')
@@ -821,12 +913,15 @@ def _visit_api_payload(node, entries_by_id, papers_by_id, papers_by_arxiv):
             _visit_api_payload(item, entries_by_id, papers_by_id, papers_by_arxiv)
 
 
-def extract_verified_evidence(task_dir, expected_base_url=None):
+def extract_verified_evidence(task_dir, expected_base_url=None, *, allowed_origins=None):
     """Extract strictly hash-verified InsightPro entries, papers, public sources, and failure records."""
     task_path = Path(task_dir).resolve()
     ensure_within(task_path, task_path)
     records, integrity_errors, verified_blobs, valid_row_ids = read_all_records(
-        task_path, expected_base_url=expected_base_url
+        task_path, expected_base_url=expected_base_url, allowed_origins=allowed_origins
+    )
+    expected_origins, _ = _resolve_allowed_origin_set(
+        expected_base_url=expected_base_url, allowed_origins=allowed_origins
     )
 
     entries_by_id = {}
@@ -835,6 +930,8 @@ def extract_verified_evidence(task_dir, expected_base_url=None):
     fetched_urls = {}
     fetched_arxiv = {}
     fetched_dois = {}
+    kb_fetched_by_pid = {}
+    fetched_chunks_by_sha = {}
     search_result_urls = {}
     search_result_arxiv = {}
     search_result_dois = {}
@@ -889,7 +986,17 @@ def extract_verified_evidence(task_dir, expected_base_url=None):
                     payload = json.loads(verified_blobs[ev_id].decode('utf-8'))
                     verified_records_by_id[ev_id] = rec
                     verified_payloads_by_id[ev_id] = payload
-                    web_evidence_records[ev_id] = rec
+                    candidate_urls = (
+                        rec.get('url'),
+                        (rec.get('metadata') or {}).get('final_url'),
+                        payload.get('url') if isinstance(payload, dict) else None,
+                        payload.get('final_url') if isinstance(payload, dict) else None,
+                    )
+                    has_kb_url = any((parse_knowledge_origin(u) or (None,))[0] == 'kb' for u in candidate_urls if u)
+                    has_http_url = any(_safe_http_urlsplit(u) is not None for u in candidate_urls if u)
+                    # Local KB paper fetches (`kb://`) verify local read_depth but must never spoof public web cross-checks.
+                    if not has_kb_url and (src_type in ('web', 'arxiv') or has_http_url):
+                        web_evidence_records[ev_id] = rec
                     if is_search_snapshot_payload(src_type, payload):
                         for item in payload['papers']:
                             if not isinstance(item, dict):
@@ -907,25 +1014,47 @@ def extract_verified_evidence(task_dir, expected_base_url=None):
                             _union_keys(alias_parent, strong, [f'url:{u}' for u in sorted(u_set)])
                     else:
                         direct_strong, direct_urls = [], []
-                        for u in (
-                            rec.get('url'),
-                            (rec.get('metadata') or {}).get('final_url'),
-                            payload.get('url') if isinstance(payload, dict) else None,
-                            payload.get('final_url') if isinstance(payload, dict) else None,
-                        ):
+                        seen_kb_pids = set()
+                        for u in candidate_urls:
                             norm = normalize_url_for_match(u)
                             if norm:
                                 fetched_urls[norm] = rec
                                 direct_urls.append(f'url:{norm}')
-                                doi = canonical_doi(u)
-                                if doi:
-                                    fetched_dois[doi] = rec
-                                    if not doi.startswith('10.48550/arxiv.'):
-                                        direct_strong.append(f'doi:{doi}')
-                            arx_base, arx_ver = parse_arxiv_id(u, url_only=True)
-                            if arx_base:
-                                fetched_arxiv.setdefault(arx_base, []).append((rec, arx_ver))
-                                direct_strong.append(f'arxiv:{arx_base}')
+                                if (parse_knowledge_origin(u) or (None,))[0] == 'kb':
+                                    kb_parts = urlsplit(str(u).strip())
+                                    m_kb_pid = re.fullmatch(r'/api/v1/papers/([0-9]{1,20})(?:/text)?', kb_parts.path or '')
+                                    if m_kb_pid:
+                                        kb_pid_str = m_kb_pid.group(1)
+                                        if kb_pid_str not in seen_kb_pids:
+                                            seen_kb_pids.add(kb_pid_str)
+                                            kb_fetched_by_pid.setdefault(kb_pid_str, []).append(rec)
+                                        direct_strong.append(f'paper:{kb_pid_str}')
+                                else:
+                                    doi = canonical_doi(u)
+                                    if doi:
+                                        fetched_dois[doi] = rec
+                                        if not doi.startswith('10.48550/arxiv.'):
+                                            direct_strong.append(f'doi:{doi}')
+                                    arx_base, arx_ver = parse_arxiv_id(u, url_only=True)
+                                    if arx_base:
+                                        fetched_arxiv.setdefault(arx_base, []).append((rec, arx_ver))
+                                        direct_strong.append(f'arxiv:{arx_base}')
+                        if isinstance(payload, dict):
+                            src_sha = payload.get('source_text_sha256')
+                            sc = payload.get('start_char')
+                            ec = payload.get('end_char')
+                            tc = payload.get('total_chars')
+                            if (
+                                isinstance(src_sha, str)
+                                and src_sha
+                                and isinstance(sc, int)
+                                and not isinstance(sc, bool)
+                                and isinstance(ec, int)
+                                and not isinstance(ec, bool)
+                                and isinstance(tc, int)
+                                and not isinstance(tc, bool)
+                            ):
+                                fetched_chunks_by_sha.setdefault(src_sha, []).append(rec)
                         _union_keys(alias_parent, direct_strong, direct_urls)
                 except (ValueError, UnicodeError) as exc:
                     integrity_errors.append(f'SNAPSHOT_PARSE_ERROR ({rec.get("snapshot_path")}): {exc}')
@@ -957,20 +1086,14 @@ def extract_verified_evidence(task_dir, expected_base_url=None):
                 'bytes': len(raw_ctx_bytes),
                 'sha256': actual_ctx_sha,
             }
-            exp_origin = (
-                (urlsplit(expected_base_url).scheme.lower(), urlsplit(expected_base_url).netloc.lower())
-                if expected_base_url
-                else None
-            )
             matching = []
             for ev_id, rec, m in full_context_candidates:
                 m_base = m.get('base_url') or ''
-                m_parts = _safe_http_urlsplit(m_base) if m_base else None
-                m_origin = (m_parts.scheme.lower(), m_parts.netloc.lower()) if m_parts is not None else None
+                m_origin = parse_knowledge_origin(m_base) if m_base else None
                 if (
                     m.get('sha256') == actual_ctx_sha
                     and m.get('complete') is True
-                    and (not exp_origin or m_origin == exp_origin)
+                    and (not expected_origins or m_origin in expected_origins)
                 ):
                     matching.append((ev_id, rec, m))
             if not matching:
@@ -979,17 +1102,39 @@ def extract_verified_evidence(task_dir, expected_base_url=None):
                 )
             else:
                 parsed_entries = {}
+                dup_ids = set()
+                dom_mismatch = False
+                declared_dom = next((m.get('domain_id') for _, _, m in matching if m.get('domain_id')), None)
+                declared_counts = next((m.get('counts') for _, _, m in matching if isinstance(m.get('counts'), dict)), None)
                 for line in raw_ctx_bytes.decode('utf-8').splitlines():
                     if not line.strip():
                         continue
                     row = json.loads(line)
                     if isinstance(row, dict) and isinstance(row.get('id'), str) and row.get('kind') in ('insight', 'problem'):
+                        if declared_dom and row.get('unit') and row.get('unit') != declared_dom:
+                            dom_mismatch = True
+                            break
+                        if row['id'] in parsed_entries:
+                            dup_ids.add(row['id'])
                         parsed_entries[row['id']] = row
-                entries_by_id.update(parsed_entries)
-                for ev_id, rec, m in matching:
-                    verified_records_by_id[ev_id] = rec
-                    verified_payloads_by_id[ev_id] = m
-                    verified_full_context_ids.add(ev_id)
+                counts_ok = True
+                if isinstance(declared_counts, dict):
+                    ins_n = sum(1 for r in parsed_entries.values() if r.get('kind') == 'insight')
+                    prob_n = sum(1 for r in parsed_entries.values() if r.get('kind') == 'problem')
+                    if 'insights' in declared_counts and int(declared_counts['insights']) != ins_n:
+                        counts_ok = False
+                    if 'problems' in declared_counts and int(declared_counts['problems']) != prob_n:
+                        counts_ok = False
+                if dom_mismatch or dup_ids or not counts_ok:
+                    integrity_errors.append(
+                        'UNVERIFIED_FULL_CONTEXT: full_domain_context.jsonl rows failed domain/uniqueness/count reconciliation'
+                    )
+                else:
+                    entries_by_id.update(parsed_entries)
+                    for ev_id, rec, m in matching:
+                        verified_records_by_id[ev_id] = rec
+                        verified_payloads_by_id[ev_id] = m
+                        verified_full_context_ids.add(ev_id)
         except (OSError, UnicodeDecodeError, ValueError) as exc:
             integrity_errors.append(f'FULL_CONTEXT_READ_ERROR: {exc}')
 
@@ -999,6 +1144,10 @@ def extract_verified_evidence(task_dir, expected_base_url=None):
             base = canonical_arxiv_id(str(node['arxiv']))
             if base:
                 strong.append(f'arxiv:{base}')
+        if isinstance(node, dict) and node.get('doi'):
+            doi = canonical_doi(str(node['doi']))
+            if doi and not doi.startswith('10.48550/arxiv.'):
+                strong.append(f'doi:{doi}')
         _union_keys(alias_parent, strong)
 
     stats = {
@@ -1025,6 +1174,8 @@ def extract_verified_evidence(task_dir, expected_base_url=None):
         'fetched_urls': fetched_urls,
         'fetched_arxiv': fetched_arxiv,
         'fetched_dois': fetched_dois,
+        'kb_fetched_by_pid': kb_fetched_by_pid,
+        'fetched_chunks_by_sha': fetched_chunks_by_sha,
         'search_result_urls': search_result_urls,
         'search_result_arxiv': search_result_arxiv,
         'search_result_dois': search_result_dois,

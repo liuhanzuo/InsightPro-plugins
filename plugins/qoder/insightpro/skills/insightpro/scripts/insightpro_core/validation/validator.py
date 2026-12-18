@@ -3,6 +3,7 @@ import json
 from pathlib import Path
 import re
 import unicodedata
+from urllib.parse import urlsplit
 
 from .. import CORE_VERSION, PUBLIC_API, SCHEMA_VERSION
 from ..artifacts.store import (
@@ -18,16 +19,18 @@ from ..evidence.ledger import (
     arxiv_versions_compatible,
     canonical_arxiv_id,
     canonical_doi,
+    expected_origins_for_task,
     extract_paper_row_identities,
     extract_search_snapshot_papers,
     extract_verified_evidence,
     is_search_snapshot_payload,
     normalize_url_for_match,
     parse_arxiv_id,
+    parse_knowledge_origin,
     resolve_alias_root,
 )
 from ..schema import validate_schema
-from ..utils import content_digest, ensure_within, read_json, redact_value, utc_now, validate_identifier
+from ..utils import content_digest, ensure_within, read_json, redact_value, sha256_bytes, utc_now, validate_identifier
 
 IDEA_REQUIRED_FIELDS = IDEA_CONTENT_KEYS
 WORK_REQUIRED_FIELDS = ('title', 'url', 'read_depth', 'source_location', 'overlap', 'difference')
@@ -39,7 +42,7 @@ NOVELTY_CORE_FIELDS = (
     'unresolved_risks',
 )
 NOVELTY_WEB_FIELDS = ('final_search', 'closest_outside_library', 'library_web_crosscheck')
-ENTRY_ID_RE = re.compile(r'(?<![\w-])[A-Za-z0-9_-]+-[IP]\d+(?:-s\d+)?')
+ENTRY_ID_RE = re.compile(r'(?<![A-Za-z0-9_.-])[A-Za-z0-9_-]+-[IP]\d+(?:-s\d+)?(?![A-Za-z0-9_-])')
 SCOPE_DISCLAIMER = (
     'Deterministic schema and evidence integrity check only; '
     'passing validate does not establish scientific novelty or correctness.'
@@ -199,13 +202,151 @@ def _is_arxiv_abstract_only_record(rec, payload):
     )
 
 
+def _is_kb_fetch_record(rec, payload):
+    urls = (
+        rec.get('url') if isinstance(rec, dict) else None,
+        ((rec.get('metadata') or {}).get('final_url')) if isinstance(rec, dict) else None,
+        payload.get('url') if isinstance(payload, dict) else None,
+        payload.get('final_url') if isinstance(payload, dict) else None,
+    )
+    return any((parse_knowledge_origin(u) or (None,))[0] == 'kb' for u in urls if u)
+
+
 def _direct_fetch_tier(rec, payload):
     return 'index_only' if _is_arxiv_abstract_only_record(rec, payload) else 'fetched'
 
 
-def _direct_fetch_supports_depth(rec, payload, read_depth):
+def _chunks_cover_full_text(ev, source_sha, *, is_kb, target_pid=None, allowed_urls=None):
+    """Return True if verified chunk ranges matching `source_sha` cover `[0, total_chars]` contiguously."""
+    if not ev or not source_sha:
+        return False
+    candidates = list(ev.get('fetched_chunks_by_sha', {}).get(source_sha, []) or [])
+    if not candidates and is_kb and target_pid:
+        candidates = list(ev.get('kb_fetched_by_pid', {}).get(str(target_pid), []) or [])
+    spans = []
+    expected_total = None
+    allowed_url_set = set(allowed_urls) if allowed_urls else None
+    for chunk_rec in candidates:
+        cp = ev['verified_payloads_by_id'].get(chunk_rec.get('evidence_id'))
+        if not isinstance(cp, dict) or cp.get('source_text_sha256') != source_sha:
+            continue
+        if _is_kb_fetch_record(chunk_rec, cp) is not bool(is_kb):
+            continue
+        if is_kb:
+            if cp.get('reading_basis') == 'abstract_only':
+                continue
+            if target_pid is not None and str(target_pid).strip() and str(cp.get('paper_id') or '') != str(target_pid):
+                continue
+        else:
+            if _is_arxiv_abstract_only_record(chunk_rec, cp):
+                continue
+            if allowed_url_set:
+                chunk_urls = {
+                    u
+                    for u in (
+                        normalize_url_for_match(chunk_rec.get('url')),
+                        normalize_url_for_match((chunk_rec.get('metadata') or {}).get('final_url')),
+                        normalize_url_for_match(cp.get('url')),
+                        normalize_url_for_match(cp.get('final_url')),
+                    )
+                    if u
+                }
+                if not (chunk_urls & allowed_url_set):
+                    continue
+        ce = cp.get('excerpt_text')
+        cret = cp.get('returned_text_sha256')
+        if not isinstance(ce, str) or not cret or sha256_bytes(ce) != cret:
+            continue
+        sc = cp.get('start_char')
+        ec = cp.get('end_char')
+        tc = cp.get('total_chars')
+        if (
+            isinstance(sc, int)
+            and not isinstance(sc, bool)
+            and isinstance(ec, int)
+            and not isinstance(ec, bool)
+            and isinstance(tc, int)
+            and not isinstance(tc, bool)
+            and tc > 0
+            and 0 <= sc < ec <= tc
+            and len(ce) == ec - sc
+        ):
+            if expected_total is None:
+                expected_total = tc
+            elif tc != expected_total:
+                continue
+            spans.append((sc, ec))
+    if not spans or expected_total is None:
+        return False
+    spans.sort()
+    covered = 0
+    for sc, ec in spans:
+        if sc > covered:
+            return False
+        if ec > covered:
+            covered = ec
+    return covered >= expected_total
+
+
+def _kb_chunks_cover_full_text(ev, target_pid, expected_sha):
+    """Return True if verified `kb-fetch` ranges for `target_pid` cover `[0, total_chars]` contiguously."""
+    return _chunks_cover_full_text(ev, expected_sha, is_kb=True, target_pid=target_pid)
+
+
+def _direct_fetch_supports_depth(rec, payload, read_depth, *, paper_meta=None, ev=None):
     """Return `(ok, err)` verifying a direct page/paper capture supports the claimed `read_depth`."""
     claimed = _classify_claimed_depth(read_depth)
+    if _is_kb_fetch_record(rec, payload):
+        if not isinstance(payload, dict):
+            return False, f'Local KB fetch {rec.get("evidence_id")} lacks JSON snapshot payload.'
+        rbasis = (paper_meta or {}).get('reading_basis') or payload.get('reading_basis')
+        if rbasis == 'abstract_only' and claimed in ('full_text', 'excerpt'):
+            return (
+                False,
+                f'Local KB fetch {rec.get("evidence_id")} is abstract-only and cannot back read_depth={read_depth!r}.',
+            )
+        excerpt = payload.get('excerpt_text')
+        ret_sha = payload.get('returned_text_sha256')
+        src_sha = payload.get('source_text_sha256')
+        if not isinstance(excerpt, str) or not excerpt.strip() or not isinstance(ret_sha, str) or not ret_sha:
+            return False, f'Local KB fetch {rec.get("evidence_id")} lacks excerpt_text or returned_text_sha256.'
+        if sha256_bytes(excerpt) != ret_sha:
+            return False, f'Local KB fetch {rec.get("evidence_id")} excerpt_text fails returned_text_sha256 check.'
+        if isinstance(paper_meta, dict):
+            expected_sha = paper_meta.get('text_sha256')
+            if not isinstance(expected_sha, str) or not expected_sha:
+                return False, f'Local KB paper {paper_meta.get("paper_id")} has no stored full text.'
+            if src_sha != expected_sha:
+                return (
+                    False,
+                    f'Local KB fetch {rec.get("evidence_id")} source_text_sha256 does not match paper text_sha256.',
+                )
+            if claimed == 'full_text':
+                if payload.get('truncated') is True:
+                    if _chunks_cover_full_text(
+                        ev, expected_sha, is_kb=True, target_pid=paper_meta.get('paper_id')
+                    ):
+                        return True, None
+                    return (
+                        False,
+                        f'Captured excerpt {rec.get("evidence_id")} is truncated and cannot back read_depth={read_depth!r}; '
+                        'read remaining ranges or set read_depth to "excerpt".',
+                    )
+                if sha256_bytes(excerpt) != expected_sha:
+                    return (
+                        False,
+                        f'Local KB fetch {rec.get("evidence_id")} excerpt does not cover full paper text_sha256.',
+                    )
+        elif claimed == 'full_text' and payload.get('truncated') is True:
+            pid_fb = payload.get('paper_id')
+            if _chunks_cover_full_text(ev, src_sha, is_kb=True, target_pid=pid_fb):
+                return True, None
+            return (
+                False,
+                f'Captured excerpt {rec.get("evidence_id")} is truncated and cannot back read_depth={read_depth!r}; '
+                'read remaining ranges or set read_depth to "excerpt".',
+            )
+        return True, None
     if _is_arxiv_abstract_only_record(rec, payload) and claimed in ('full_text', 'excerpt'):
         return (
             False,
@@ -215,6 +356,21 @@ def _direct_fetch_supports_depth(rec, payload, read_depth):
     if claimed != 'full_text':
         return True, None
     if isinstance(payload, dict) and payload.get('truncated') is True:
+        src_sha = payload.get('source_text_sha256')
+        allowed_urls = {
+            u
+            for u in (
+                normalize_url_for_match(rec.get('url')),
+                normalize_url_for_match((rec.get('metadata') or {}).get('final_url')),
+                normalize_url_for_match(payload.get('url')),
+                normalize_url_for_match(payload.get('final_url')),
+            )
+            if u
+        }
+        if isinstance(src_sha, str) and src_sha and _chunks_cover_full_text(
+            ev, src_sha, is_kb=False, allowed_urls=allowed_urls
+        ):
+            return True, None
         return (
             False,
             f'Captured excerpt {rec.get("evidence_id")} is truncated and cannot back read_depth={read_depth!r}; '
@@ -223,16 +379,19 @@ def _direct_fetch_supports_depth(rec, payload, read_depth):
     return True, None
 
 
-def _extract_api_paper_from_url(url, api_base_url):
-    if not url or not api_base_url:
+def _extract_api_paper_from_url(url, allowed_origins):
+    if not url or not allowed_origins:
         return None
-    parts = _safe_http_urlsplit(str(url))
-    base_parts = _safe_http_urlsplit(str(api_base_url))
-    if parts is None or base_parts is None:
+    origins_seq = (allowed_origins,) if isinstance(allowed_origins, str) else tuple(allowed_origins)
+    url_origin = parse_knowledge_origin(str(url))
+    if url_origin is None:
         return None
-    if (parts.scheme.lower(), parts.netloc.lower()) != (base_parts.scheme.lower(), base_parts.netloc.lower()):
+    allowed_set = {parse_knowledge_origin(str(o)) for o in origins_seq if o}
+    allowed_set.discard(None)
+    if url_origin not in allowed_set:
         return None
-    m = re.fullmatch(r'/api/v1/papers/([0-9]{1,20})', parts.path or '')
+    parts = urlsplit(str(url).strip())
+    m = re.fullmatch(r'/api/v1/papers/([0-9]{1,20})(?:/text)?', parts.path or '')
     return m.group(1) if m else None
 
 
@@ -373,6 +532,14 @@ def _evidence_matches_work(
         )
 
     url_matched = bool(url_norm and url_norm in rec_urls)
+    if not url_matched and pid_str and _is_kb_fetch_record(rec, payload):
+        rec_pid = None
+        for ru in rec_urls:
+            rec_pid = _extract_api_paper_from_url(ru, list(rec_urls))
+            if rec_pid:
+                break
+        if rec_pid == pid_str:
+            url_matched = True
     if not url_matched and arxiv_id:
         saw_base = False
         for ru in rec_urls:
@@ -394,7 +561,7 @@ def _evidence_matches_work(
         contradict = _direct_urls_contradict_api_arxiv(rec_urls, meta_arxiv, pid_str, raw_meta_arxiv)
         if contradict:
             return False, contradict, None
-        ok, err = _direct_fetch_supports_depth(rec, payload, read_depth)
+        ok, err = _direct_fetch_supports_depth(rec, payload, read_depth, paper_meta=paper_meta, ev=ev)
         return ok, err, (_direct_fetch_tier(rec, payload) if ok else None)
 
     if not pid_str and not url_norm and not arxiv_id and not doi:
@@ -402,13 +569,14 @@ def _evidence_matches_work(
     return False, f'Captured snapshot {rec.get("evidence_id")} does not match paper_id/URL/arXiv/DOI of work item', None
 
 
-def _work_identity_bundle(work, ev, api_base_url=PUBLIC_API):
+def _work_identity_bundle(work, ev, api_base_url=PUBLIC_API, allowed_origins=None):
     """Compute canonical identity fields and alias-resolved key set for one `previous_work` item."""
     url = str(work.get('url') or '').strip()
     norm = normalize_url_for_match(url)
     pid_raw = work.get('paper_id')
     pid_str = str(pid_raw) if pid_raw is not None and not isinstance(pid_raw, bool) and str(pid_raw).strip() else None
-    url_pid = _extract_api_paper_from_url(url, api_base_url)
+    origins = allowed_origins if allowed_origins is not None else ([api_base_url] if api_base_url else [PUBLIC_API])
+    url_pid = _extract_api_paper_from_url(url, origins)
     url_arxiv, url_arxiv_ver = parse_arxiv_id(url, url_only=True)
     url_doi = _extract_doi_from_url(url)
     target_pid = pid_str or url_pid
@@ -441,35 +609,43 @@ def _work_identity_bundle(work, ev, api_base_url=PUBLIC_API):
     }
 
 
-def _has_compatible_direct_fetch(ev, norm, url_arxiv, url_arxiv_ver, url_doi, read_depth):
-    """Return True if a direct fetched full-body public source supports `read_depth` for this work."""
+def _has_compatible_direct_fetch(
+    ev, norm, url_arxiv, url_arxiv_ver, url_doi, read_depth, *, target_pid=None, paper_meta=None
+):
+    """Return True if a direct fetched full-body public or local-KB source supports `read_depth` for this work."""
     if not ev:
         return False
     if norm and norm in ev['fetched_urls']:
         rec = ev['fetched_urls'][norm]
         payload = ev['verified_payloads_by_id'].get(rec['evidence_id'])
-        d_ok, _ = _direct_fetch_supports_depth(rec, payload, read_depth)
+        d_ok, _ = _direct_fetch_supports_depth(rec, payload, read_depth, paper_meta=paper_meta, ev=ev)
         if d_ok and not _is_arxiv_abstract_only_record(rec, payload):
             return True
+    if target_pid:
+        for rec in ev.get('kb_fetched_by_pid', {}).get(target_pid, []):
+            payload = ev['verified_payloads_by_id'].get(rec['evidence_id'])
+            d_ok, _ = _direct_fetch_supports_depth(rec, payload, read_depth, paper_meta=paper_meta, ev=ev)
+            if d_ok:
+                return True
     if url_arxiv:
         for rec, cap_ver in ev.get('fetched_arxiv', {}).get(url_arxiv, []):
             if arxiv_versions_compatible(cap_ver, url_arxiv_ver):
                 payload = ev['verified_payloads_by_id'].get(rec['evidence_id'])
-                d_ok, _ = _direct_fetch_supports_depth(rec, payload, read_depth)
+                d_ok, _ = _direct_fetch_supports_depth(rec, payload, read_depth, paper_meta=paper_meta, ev=ev)
                 if d_ok and not _is_arxiv_abstract_only_record(rec, payload):
                     return True
     if url_doi and url_doi in ev.get('fetched_dois', {}):
         rec = ev['fetched_dois'][url_doi]
         payload = ev['verified_payloads_by_id'].get(rec['evidence_id'])
-        d_ok, _ = _direct_fetch_supports_depth(rec, payload, read_depth)
+        d_ok, _ = _direct_fetch_supports_depth(rec, payload, read_depth, paper_meta=paper_meta, ev=ev)
         if d_ok and not _is_arxiv_abstract_only_record(rec, payload):
             return True
     return False
 
 
-def _match_previous_work(work, ev, api_base_url=PUBLIC_API):
+def _match_previous_work(work, ev, api_base_url=PUBLIC_API, allowed_origins=None):
     """Resolve work canonical key, verify identity consistency, and classify `(level, ref_id, detail, canonical_key, backing_tier)`."""
-    ident = _work_identity_bundle(work, ev, api_base_url=api_base_url)
+    ident = _work_identity_bundle(work, ev, api_base_url=api_base_url, allowed_origins=allowed_origins)
     norm = ident['norm']
     pid_str = ident['pid_str']
     url_pid = ident['url_pid']
@@ -497,6 +673,14 @@ def _match_previous_work(work, ev, api_base_url=PUBLIC_API):
     raw_meta_arxiv = paper_meta.get('arxiv') if isinstance(paper_meta, dict) else None
     if meta_arxiv and url_arxiv and meta_arxiv != url_arxiv:
         return 'conflict', None, f'paper_id={target_pid} arxiv={raw_meta_arxiv} contradicts URL arxiv={url_arxiv}', pid_canon, None
+
+    meta_doi = (
+        canonical_doi(str(paper_meta['doi']))
+        if (isinstance(paper_meta, dict) and paper_meta.get('doi'))
+        else None
+    )
+    if meta_doi and url_doi and meta_doi != url_doi:
+        return 'conflict', None, f'paper_id={target_pid} doi={paper_meta.get("doi")} contradicts URL doi={url_doi}', pid_canon, None
 
     if isinstance(paper_meta, dict) and paper_meta.get('title') and work_title:
         if not titles_match(paper_meta['title'], work_title):
@@ -546,7 +730,16 @@ def _match_previous_work(work, ev, api_base_url=PUBLIC_API):
             )
             if not matched:
                 return 'inconsistent_ev', ev_id, reason, canonical_key, None
-            if tier != 'fetched' and _has_compatible_direct_fetch(ev, norm, url_arxiv or meta_arxiv, url_arxiv_ver, url_doi, read_depth):
+            if tier != 'fetched' and _has_compatible_direct_fetch(
+                ev,
+                norm,
+                url_arxiv or meta_arxiv,
+                url_arxiv_ver,
+                url_doi,
+                read_depth,
+                target_pid=target_pid,
+                paper_meta=paper_meta,
+            ):
                 tier = 'fetched'
             return 'captured', ev_id, None, canonical_key, tier
         if ev and ev_id in ev['records_by_id']:
@@ -572,28 +765,42 @@ def _match_previous_work(work, ev, api_base_url=PUBLIC_API):
         if api_ok:
             tier = (
                 'fetched'
-                if _has_compatible_direct_fetch(ev, norm, url_arxiv or meta_arxiv, url_arxiv_ver, url_doi, read_depth)
+                if _has_compatible_direct_fetch(
+                    ev,
+                    norm,
+                    url_arxiv or meta_arxiv,
+                    url_arxiv_ver,
+                    url_doi,
+                    read_depth,
+                    target_pid=target_pid,
+                    paper_meta=p_node,
+                )
                 else ('index_only' if p_node.get('source_card_available') is False else 'api_card')
             )
             return 'captured', f'paper:{target_pid}', None, canonical_key, tier
-        # API alone cannot certify deep reads (e.g. full_text); allow corroborating direct public fetch to satisfy it.
+        # API alone cannot certify deep reads (e.g. full_text); allow corroborating direct public or KB fetch to satisfy it.
         if norm and norm in ev['fetched_urls']:
             rec = ev['fetched_urls'][norm]
             payload = ev['verified_payloads_by_id'].get(rec['evidence_id'])
-            d_ok, _ = _direct_fetch_supports_depth(rec, payload, read_depth)
+            d_ok, _ = _direct_fetch_supports_depth(rec, payload, read_depth, paper_meta=p_node, ev=ev)
+            if d_ok:
+                return 'captured', rec['evidence_id'], None, canonical_key, _direct_fetch_tier(rec, payload)
+        for rec in ev.get('kb_fetched_by_pid', {}).get(target_pid, []):
+            payload = ev['verified_payloads_by_id'].get(rec['evidence_id'])
+            d_ok, _ = _direct_fetch_supports_depth(rec, payload, read_depth, paper_meta=p_node, ev=ev)
             if d_ok:
                 return 'captured', rec['evidence_id'], None, canonical_key, _direct_fetch_tier(rec, payload)
         if url_arxiv:
             for rec, cap_ver in ev.get('fetched_arxiv', {}).get(url_arxiv, []):
                 if arxiv_versions_compatible(cap_ver, url_arxiv_ver):
                     payload = ev['verified_payloads_by_id'].get(rec['evidence_id'])
-                    d_ok, _ = _direct_fetch_supports_depth(rec, payload, read_depth)
+                    d_ok, _ = _direct_fetch_supports_depth(rec, payload, read_depth, paper_meta=p_node, ev=ev)
                     if d_ok:
                         return 'captured', rec['evidence_id'], None, canonical_key, _direct_fetch_tier(rec, payload)
         if url_doi and url_doi in ev.get('fetched_dois', {}):
             rec = ev['fetched_dois'][url_doi]
             payload = ev['verified_payloads_by_id'].get(rec['evidence_id'])
-            d_ok, _ = _direct_fetch_supports_depth(rec, payload, read_depth)
+            d_ok, _ = _direct_fetch_supports_depth(rec, payload, read_depth, paper_meta=p_node, ev=ev)
             if d_ok:
                 return 'captured', rec['evidence_id'], None, canonical_key, _direct_fetch_tier(rec, payload)
         return ('cited_only' if norm else 'unverifiable'), None, None, canonical_key, None
@@ -601,7 +808,7 @@ def _match_previous_work(work, ev, api_base_url=PUBLIC_API):
     if ev and norm and norm in ev['fetched_urls']:
         rec = ev['fetched_urls'][norm]
         payload = ev['verified_payloads_by_id'].get(rec['evidence_id'])
-        d_ok, _ = _direct_fetch_supports_depth(rec, payload, read_depth)
+        d_ok, _ = _direct_fetch_supports_depth(rec, payload, read_depth, ev=ev)
         if d_ok:
             return 'captured', rec['evidence_id'], None, canonical_key, _direct_fetch_tier(rec, payload)
 
@@ -612,21 +819,23 @@ def _match_previous_work(work, ev, api_base_url=PUBLIC_API):
             if a_ok:
                 tier = (
                     'fetched'
-                    if _has_compatible_direct_fetch(ev, norm, url_arxiv, url_arxiv_ver, url_doi, read_depth)
+                    if _has_compatible_direct_fetch(
+                        ev, norm, url_arxiv, url_arxiv_ver, url_doi, read_depth, paper_meta=p_node
+                    )
                     else ('index_only' if p_node.get('source_card_available') is False else 'api_card')
                 )
                 return 'captured', f'arxiv:{url_arxiv}', None, canonical_key, tier
         for rec, cap_ver in ev.get('fetched_arxiv', {}).get(url_arxiv, []):
             if arxiv_versions_compatible(cap_ver, url_arxiv_ver):
                 payload = ev['verified_payloads_by_id'].get(rec['evidence_id'])
-                d_ok, _ = _direct_fetch_supports_depth(rec, payload, read_depth)
+                d_ok, _ = _direct_fetch_supports_depth(rec, payload, read_depth, ev=ev)
                 if d_ok:
                     return 'captured', rec['evidence_id'], None, canonical_key, _direct_fetch_tier(rec, payload)
 
     if ev and url_doi and url_doi in ev.get('fetched_dois', {}):
         rec = ev['fetched_dois'][url_doi]
         payload = ev['verified_payloads_by_id'].get(rec['evidence_id'])
-        d_ok, _ = _direct_fetch_supports_depth(rec, payload, read_depth)
+        d_ok, _ = _direct_fetch_supports_depth(rec, payload, read_depth, ev=ev)
         if d_ok:
             return 'captured', rec['evidence_id'], None, canonical_key, _direct_fetch_tier(rec, payload)
 
@@ -666,7 +875,8 @@ def validate_idea_payload(
     warnings = []
     task_meta = task_meta or {}
     logging_enabled = bool(task_meta.get('logging_enabled', False)) if task_meta else False
-    api_base_url = task_meta.get('api_base_url') or PUBLIC_API
+    allowed_origins = expected_origins_for_task(task_meta) or [PUBLIC_API]
+    api_base_url = allowed_origins[0]
     min_fetched_works = max(0, int(min_fetched_works or 0))
 
     if not isinstance(card, dict):
@@ -882,9 +1092,13 @@ def validate_idea_payload(
                                 f'previous_work[{idx}].evidence_id',
                             )
                         )
-                    level, _, detail, canon_key, tier = _match_previous_work(w, ev, api_base_url=api_base_url)
+                    level, _, detail, canon_key, tier = _match_previous_work(
+                        w, ev, api_base_url=api_base_url, allowed_origins=allowed_origins
+                    )
                     if level != 'conflict':
-                        w_keys = _work_identity_bundle(w, ev, api_base_url=api_base_url)['resolved_keys']
+                        w_keys = _work_identity_bundle(
+                            w, ev, api_base_url=api_base_url, allowed_origins=allowed_origins
+                        )['resolved_keys']
                         overlap = sorted(w_keys & distinct_work_keys)
                         if overlap:
                             errors.append(
@@ -1122,7 +1336,7 @@ def validate_idea(
     store = TaskStore()
     tpath = Path(task_dir).resolve()
     meta = store.load_task(tpath)
-    ev = extract_verified_evidence(tpath, expected_base_url=meta.get('api_base_url'))
+    ev = extract_verified_evidence(tpath, expected_base_url=meta.get('api_base_url'), allowed_origins=expected_origins_for_task(meta))
 
     if isinstance(idea_id_or_card, dict):
         card = idea_id_or_card
@@ -1383,7 +1597,7 @@ def validate_review(
     store = TaskStore()
     tpath = Path(task_dir).resolve()
     meta = _meta or store.load_task(tpath)
-    ev = _ev or extract_verified_evidence(tpath, expected_base_url=meta.get('api_base_url'))
+    ev = _ev or extract_verified_evidence(tpath, expected_base_url=meta.get('api_base_url'), allowed_origins=expected_origins_for_task(meta))
     all_reviews = store.list_reviews(tpath) if _reviews_override is None else _reviews_override
     min_fetched_works = max(0, int(min_fetched_works or 0))
 
@@ -1850,7 +2064,7 @@ def submit_review(
     store = TaskStore()
     tpath = Path(task_dir).resolve()
     meta = store.load_task(tpath)
-    ev = extract_verified_evidence(tpath, expected_base_url=meta.get('api_base_url'))
+    ev = extract_verified_evidence(tpath, expected_base_url=meta.get('api_base_url'), allowed_origins=expected_origins_for_task(meta))
     live_gen = meta.get('evidence_generation', 1)
 
     if not isinstance(payload, dict):
@@ -2047,7 +2261,42 @@ def _blueprint_evidence_supports_depth(rec, payload, src_obj, reading_depth, ev)
         return True, None
 
     if src_type in ('paper', 'web', 'arxiv'):
-        return _direct_fetch_supports_depth(rec, payload, reading_depth)
+        p_meta = None
+        if ev and _is_kb_fetch_record(rec, payload):
+            kb_pid = _extract_api_paper_from_url(rec.get('url'), [rec.get('url')])
+            if kb_pid is None and isinstance(payload, dict) and payload.get('paper_id') is not None:
+                kb_pid = str(payload.get('paper_id'))
+            p_meta = ev['papers_by_id'].get(kb_pid) if kb_pid else None
+            if p_meta is None:
+                return (
+                    False,
+                    f'Local KB paper fetch {rec.get("evidence_id")} lacks captured InsightPro paper record for verification.',
+                )
+        src_url_norm = normalize_url_for_match(src_obj.get('url')) if isinstance(src_obj, dict) and src_obj.get('url') else None
+        if src_url_norm:
+            rec_urls = {
+                normalize_url_for_match(u)
+                for u in (
+                    rec.get('url'),
+                    (rec.get('metadata') or {}).get('final_url'),
+                    payload.get('url') if isinstance(payload, dict) else None,
+                    payload.get('final_url') if isinstance(payload, dict) else None,
+                )
+                if u
+            }
+            src_arx = canonical_arxiv_id(src_obj.get('url'), url_only=True)
+            src_doi = canonical_doi(src_obj.get('url'))
+            url_ok = (
+                src_url_norm in rec_urls
+                or (src_arx and any(canonical_arxiv_id(ru, url_only=True) == src_arx for ru in rec_urls))
+                or (src_doi and any(canonical_doi(ru) == src_doi for ru in rec_urls))
+            )
+            if not url_ok:
+                return (
+                    False,
+                    f'Source URL {src_obj.get("url")!r} does not match cited evidence {rec.get("evidence_id")}.',
+                )
+        return _direct_fetch_supports_depth(rec, payload, reading_depth, paper_meta=p_meta, ev=ev)
 
     if src_type in ('full_context', 'local_note'):
         if claimed in ('full_text', 'excerpt'):
@@ -2520,7 +2769,7 @@ def validate_blueprint(task_dir, blueprint_id_or_payload, *, version=None, updat
     store = TaskStore()
     tpath = Path(task_dir).resolve()
     meta = store.load_task(tpath)
-    ev = extract_verified_evidence(tpath, expected_base_url=meta.get('api_base_url'))
+    ev = extract_verified_evidence(tpath, expected_base_url=meta.get('api_base_url'), allowed_origins=expected_origins_for_task(meta))
 
     if isinstance(blueprint_id_or_payload, dict):
         bp = blueprint_id_or_payload
@@ -2556,7 +2805,7 @@ def submit_blueprint(
     store = TaskStore()
     tpath = Path(task_dir).resolve()
     meta = store.load_task(tpath)
-    ev = extract_verified_evidence(tpath, expected_base_url=meta.get('api_base_url'))
+    ev = extract_verified_evidence(tpath, expected_base_url=meta.get('api_base_url'), allowed_origins=expected_origins_for_task(meta))
     live_gen = meta.get('evidence_generation', 1)
 
     if not isinstance(payload, dict):
@@ -2641,7 +2890,7 @@ def validate_task(
     store = TaskStore()
     tpath = Path(task_dir).resolve()
     meta = store.load_task(tpath)
-    ev = extract_verified_evidence(tpath, expected_base_url=meta.get('api_base_url'))
+    ev = extract_verified_evidence(tpath, expected_base_url=meta.get('api_base_url'), allowed_origins=expected_origins_for_task(meta))
 
     ideas = store.list_ideas(tpath)
     ownership = store.list_idea_ownership(tpath)

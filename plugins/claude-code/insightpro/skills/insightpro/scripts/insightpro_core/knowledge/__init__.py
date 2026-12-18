@@ -1,3 +1,4 @@
+from .backend import FederatedKBBackend, LocalKBBackend, resolve_backend
 from .client import (
     APIError,
     InsightProClient,
@@ -17,7 +18,9 @@ from .web import citing_papers, fetch_url, search_web
 
 __all__ = [
     'APIError',
+    'FederatedKBBackend',
     'InsightProClient',
+    'LocalKBBackend',
     'clip',
     'counts_line',
     'domain_name',
@@ -29,6 +32,7 @@ __all__ = [
     'page_note',
     'paper_id',
     'parse_paper_key',
+    'resolve_backend',
     'citing_papers',
     'fetch_url',
     'search_web',

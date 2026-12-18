@@ -167,8 +167,11 @@ def compose_skill_markdown(core_skill_text, harness):
 
 
 def write_json(path, data):
+    _ensure_no_symlinks(path, 'output')
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(data, ensure_ascii=False, indent=2) + '\n', encoding='utf-8')
+    tmp_path = path.parent / f'.{path.name}.tmp.{os.getpid()}'
+    tmp_path.write_text(json.dumps(data, ensure_ascii=False, indent=2) + '\n', encoding='utf-8')
+    os.replace(tmp_path, path)
 
 
 def stamp_manifest(path, meta, *, extra_updates=None):
@@ -315,6 +318,7 @@ def sync_target(harness, dst_dir, meta):
 
 def build_agy_archive(agy_plugin_dir, zip_path):
     """Build a deterministic `.zip` archive of the packaged AGY plugin and return `(zip_path, sha256_hex)`."""
+    _ensure_no_symlinks(zip_path, 'archive')
     zip_path.parent.mkdir(parents=True, exist_ok=True)
     files = []
     for p in sorted(agy_plugin_dir.rglob('*')):
@@ -323,7 +327,8 @@ def build_agy_archive(agy_plugin_dir, zip_path):
         files.append((p.relative_to(agy_plugin_dir).as_posix(), p))
     files.sort(key=lambda item: item[0])
 
-    with zipfile.ZipFile(zip_path, 'w', compression=zipfile.ZIP_DEFLATED, compresslevel=9) as zf:
+    tmp_zip = zip_path.parent / f'.{zip_path.name}.tmp.{os.getpid()}'
+    with zipfile.ZipFile(tmp_zip, 'w', compression=zipfile.ZIP_DEFLATED, compresslevel=9) as zf:
         for rel, src_path in files:
             zi = zipfile.ZipInfo(rel, date_time=(1980, 1, 1, 0, 0, 0))
             zi.compress_type = zipfile.ZIP_DEFLATED
@@ -331,6 +336,7 @@ def build_agy_archive(agy_plugin_dir, zip_path):
             mode = 0o755 if is_exec else 0o644
             zi.external_attr = (0o100000 | mode) << 16
             zf.writestr(zi, src_path.read_bytes())
+    os.replace(tmp_zip, zip_path)
 
     return zip_path, hashlib.sha256(zip_path.read_bytes()).hexdigest()
 

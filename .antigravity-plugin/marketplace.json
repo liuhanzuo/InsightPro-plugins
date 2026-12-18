@@ -6,14 +6,14 @@
     "name": "liuhanzuo"
   },
   "metadata": {
-    "version": "0.5.0",
+    "version": "0.6.0",
     "description": "Research domains, insights, problems, papers, and validated ideation"
   },
   "plugins": [
     {
       "name": "insightpro",
       "displayName": "InsightPro",
-      "version": "0.5.0",
+      "version": "0.6.0",
       "description": "Research domains, insights, problems, papers, and validated ideation",
       "author": {
         "name": "liuhanzuo"
@@ -23,7 +23,7 @@
       "source": {
         "type": "archive",
         "url": "https://raw.githubusercontent.com/liuhanzuo/InsightPro-plugins/main/.antigravity-plugin/dist/insightpro.zip",
-        "sha256": "180c8d7f2d343f38bbac5add79fcd38e932b6fd165ce394c2955ee2a65b8f9a3"
+        "sha256": "cf9e5e96d4d90ef9062e963b17bbd0904648a134b113d340324f2c33f87c5090"
       }
     }
   ]

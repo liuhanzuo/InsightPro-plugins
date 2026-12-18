@@ -6,7 +6,6 @@ import os
 from pathlib import Path
 import posixpath
 import re
-import subprocess
 import tempfile
 import threading
 import time
@@ -867,27 +866,14 @@ def fetch_url(
     if text is None:
         raw, meta = download_source(url, ledger=ledger, source_type='paper', title=url, timeout=timeout)
         if raw.startswith(b'%PDF') or 'application/pdf' in str(meta.get('content_type', '')).lower():
-            with tempfile.NamedTemporaryFile(suffix='.pdf') as stream:
-                stream.write(raw)
-                stream.flush()
-                try:
-                    proc = subprocess.run(['pdftotext', '-layout', stream.name, '-'], capture_output=True, timeout=timeout)
-                except FileNotFoundError as exc:
-                    msg = (
-                        'PDF text extraction needs pdftotext (poppler-utils), which is not installed; '
-                        'read the HTML page (e.g. arxiv.org/html/<id> or abstract page) instead.'
-                    )
-                    _record_web_failure(ledger, source_type='paper', title=url, url=url, err=ValueError(msg))
-                    raise ValueError(msg) from exc
-                except subprocess.TimeoutExpired as exc:
-                    msg = 'PDF text extraction timed out'
-                    _record_web_failure(ledger, source_type='paper', title=url, url=url, err=ValueError(msg))
-                    raise ValueError(msg) from exc
-                if proc.returncode != 0:
-                    msg = 'PDF text extraction failed; do not claim fulltext'
-                    _record_web_failure(ledger, source_type='paper', title=url, url=url, err=ValueError(msg))
-                    raise ValueError(msg)
-                text = proc.stdout.decode('utf-8', errors='replace')
+            from ..kb.pdf import extract_pdf_text_bytes
+
+            try:
+                text, _ = extract_pdf_text_bytes(raw, timeout=timeout)
+            except Exception as exc:
+                msg = str(exc) or 'PDF text extraction failed; do not claim fulltext'
+                _record_web_failure(ledger, source_type='paper', title=url, url=url, err=ValueError(msg))
+                raise ValueError(msg) from exc
             source_format, title = 'pdf_text', ''
         else:
             parser = _TextParser()
