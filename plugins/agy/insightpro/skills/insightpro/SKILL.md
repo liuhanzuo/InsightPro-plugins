@@ -12,7 +12,8 @@ description: >-
 # InsightPro Research Skill
 
 InsightPro pairs a read-only scientific knowledge library (`https://insightpro-api.einsia.ai`,
-no API key required) with public literature verification and deterministic artifact checks.
+no API key required) — or a locally compiled Knowledge Base (`--kb <dir>`, optional `--federate`)
+built from your own PDFs/LaTeX sources — with public literature verification and deterministic checks.
 Execute strictly inside your active host session: preserve the user's model, workspace, permissions,
 and conversation continuity.
 
@@ -22,7 +23,8 @@ Load files under `references/` on demand rather than reading all references upfr
 
 | User intent | Workflow | Completion rule |
 |---|---|---|
-| Domain lookup / mechanism or paper question | **Direct Lookup** | Run `stats`, `domains`, `domain`, `semantic`, `search`, `entry`, `paper`. Answer directly from verified outputs in the user's language—do **not** force a simple lookup into an Idea Card or export run. |
+| Domain absent from official library | **Local KB Build** | `kb build --input <papers> --domain <slug>` (or `kb prepare-batch` -> host batch -> `kb ingest-batch`) -> `kb inspect --check`. Read `references/local-kb.md`. |
+| Domain lookup / mechanism or paper question | **Direct Lookup** | Run `stats`, `domains`, `domain`, `semantic`, `search`, `entry`, `paper` (with `--kb <dir>` / `--federate` for local KBs). Answer directly from verified outputs—do **not** force a simple lookup into an Idea Card. |
 | Single-session structured proposal / Strict Single | **Ideation** | `init-task` -> 3-stage API + public literature checks -> `save-idea` -> `validate --require-web-crosscheck` -> `export`. Deliver `IDEAS.json`, `IDEA.md`, `SEARCH_LOG.md`, `SUMMARY.md`. Read `references/ideation.md` and `references/novelty-crosscheck.md`. |
 | Explore multiple directions / critique / synthesize | **Native Multi-Agent** | Use the host's native delegation/swarm/team tools over one `task_id` (`worker-brief`), then `validate --require-web-crosscheck` and `export`. Read `references/collaboration.md`. |
 | Expand validated card into full technical design | **Research Blueprint** | Freeze validated `ideas/<id>/vNNN.json` -> write 9-section blueprint -> `save-blueprint` -> `validate --blueprint-id` -> `export`. Read `references/blueprint.md`. |
@@ -40,15 +42,17 @@ disclose clearly that host delegation controls remain active.
    - Quick connectivity & live corpus size check: `insightpro_cli.py stats`
    - Initialize structured work with `--scope` carrying prior conversation constraints:
      `insightpro_cli.py init-task --question "<question>" --scope "<constraints>" --mode native_research`
-     (pass `--knowledge-mode full` when complete domain export via `domain-context` is desired).
+     (add `--kb <abs_kb_dir>` for local KBs, `--federate` to combine local + remote, or
+     `--knowledge-mode full` when complete domain export via `domain-context` is desired).
    - If an earlier unlogged lookup escalates into an Idea Card, re-run the cited lookups with
      `--task-dir <abs_task_dir> --actor <actor_id>` so immutable SHA-256 snapshots are captured.
 2. **Explore InsightPro & Public Frontier** (`references/knowledge-api.md`, `references/novelty-crosscheck.md`):
    - **Domain first**: run `domains` with colloquial and technical phrasings, open top candidates with
      `domain <id>`, then use `semantic --domain <id>`, `entries --kind problem|insight`, `search --fields`,
      `entry`, and `paper`/`papers`. Pass `--lang zh` to query Chinese original InsightPro records when helpful.
-   - **Web cross-checks**: run `web-search`, `web-citing`, and `web-fetch` (fetching `>= 3` key prior-work
-     sources, or log host web hits via `register-evidence`) across all three novelty checkpoints.
+   - **Web cross-checks & source reading**: run `web-search`, `web-citing`, and `web-fetch` (plus
+     `kb-fetch` for local KB paper full text, keeping total fetched prior works `>= 3`, and never treating
+     local `kb-fetch` alone as public web novelty verification).
 3. **Synthesize & Collaborate** (`references/ideation.md`, `references/collaboration.md`, `references/deliverables.md`):
    - Pursue bold yet grounded hypotheses across G01–G06; never drop a strong hypothesis solely because
      experiments are unrun, yet repair real duplication or logic contradictions substantively.
@@ -85,6 +89,7 @@ disclose clearly that host delegation controls remain active.
 ## References (Load on Demand)
 
 - `references/knowledge-api.md` — CLI commands, search craft, `full` mode, and degraded/offline rules
+- `references/local-kb.md` — Building, updating (`--add`), inspecting, and querying local PDF/TeX KBs (`--kb`, `--federate`, `kb-fetch`)
 - `references/ideation.md` — 8-step workflow, G01–G06 criteria, bold-yet-grounded rules
 - `references/novelty-crosscheck.md` — Three-checkpoint public literature audit, source reading & overlap handling
 - `references/collaboration.md` — Anti-conservatism critique, revision accountability, independent selection

@@ -11,7 +11,7 @@ import stat
 import uuid
 
 from .. import CORE_VERSION, PUBLIC_API, SCHEMA_VERSION
-from ..evidence.ledger import extract_verified_evidence, merge_shards
+from ..evidence.ledger import expected_origins_for_task, extract_verified_evidence, merge_shards, parse_knowledge_origin
 from ..knowledge.client import normalize_base
 from ..utils import (
     atomic_write_json,
@@ -141,6 +141,9 @@ class TaskStore:
         harness=None,
         model=None,
         api_base_url=PUBLIC_API,
+        kb_path=None,
+        kb_origin=None,
+        federate=False,
         logging_enabled=True,
     ):
         """Create and exclusively initialize a new task workspace under `.insightpro/tasks/<task_id>/`."""
@@ -152,6 +155,30 @@ class TaskStore:
             raise ValueError(f'Unsupported knowledge_mode {knowledge_mode!r}; expected one of {KNOWLEDGE_MODES}')
 
         clean_base = normalize_base(api_base_url or PUBLIC_API)
+        if federate and not kb_path:
+            raise ValueError('--federate requires --kb <path>')
+
+        clean_kb_path = None
+        clean_kb_origin = None
+        if kb_path:
+            raw_kb = Path(kb_path).expanduser().resolve()
+            kb_dir = raw_kb.parent if raw_kb.is_file() and raw_kb.name == 'kb.sqlite' else raw_kb
+            clean_kb_path = str(kb_dir)
+            if kb_origin:
+                clean_kb_origin = str(kb_origin).strip().rstrip('/')
+            else:
+                kb_manifest = read_json(kb_dir / 'kb.json', default=None)
+                if isinstance(kb_manifest, dict) and isinstance(kb_manifest.get('origin_uri'), str):
+                    clean_kb_origin = kb_manifest['origin_uri'].strip().rstrip('/')
+            parsed_kb = parse_knowledge_origin(clean_kb_origin) if clean_kb_origin else None
+            if parsed_kb is None or parsed_kb[0] != 'kb':
+                raise ValueError(f'Invalid or missing kb_origin for local KB {clean_kb_path!r}: {clean_kb_origin!r}')
+            clean_kb_origin = f'kb://{parsed_kb[1]}'
+            kb_mode = 'federated' if federate else 'local'
+            allowed_origins = [clean_kb_origin, clean_base] if federate else [clean_kb_origin]
+        else:
+            kb_mode = 'remote'
+            allowed_origins = [clean_base]
 
         if task_id:
             tid = validate_identifier(task_id, 'task_id')
@@ -177,6 +204,10 @@ class TaskStore:
             'harness': harness,
             'model': model,
             'api_base_url': clean_base,
+            'kb_mode': kb_mode,
+            'kb_path': clean_kb_path,
+            'kb_origin': clean_kb_origin,
+            'allowed_api_origins': allowed_origins,
             'logging_enabled': bool(logging_enabled),
             'evidence_generation': 1,
             'evidence_cleared_at': None,
@@ -930,7 +961,11 @@ class TaskStore:
             except Exception as exc:
                 merge_error = str(exc)
 
-            ev = extract_verified_evidence(tpath, expected_base_url=meta.get('api_base_url'))
+            ev = extract_verified_evidence(
+                tpath,
+                expected_base_url=meta.get('api_base_url'),
+                allowed_origins=expected_origins_for_task(meta),
+            )
             all_latest = {c['idea_id']: c for c in self.list_ideas(tpath)}
             all_blueprints = self.list_blueprints(tpath)
             reviews = self.list_reviews(tpath)
@@ -1119,6 +1154,23 @@ class TaskStore:
                         bp_copy['verification_status'] = 'unverified'
                         bp_copy.pop('validation_binding', None)
 
+                    raw_sources = bp_copy.get('sources') if isinstance(bp_copy.get('sources'), list) else []
+                    if bp_copy.get('verification_status') == 'verified':
+                        fc_verified = bool(ev.get('verified_full_context_ids'))
+                        for src in raw_sources:
+                            if not isinstance(src, dict):
+                                continue
+                            sev_id = src.get('evidence_id')
+                            spath = str(src.get('path') or '').strip().lstrip('./')
+                            if sev_id and sev_id not in ev['verified_records_by_id']:
+                                bp_copy['verification_status'] = 'partial'
+                                bp_copy.pop('validation_binding', None)
+                                break
+                            if spath == 'evidence/full_domain_context.jsonl' and not fc_verified:
+                                bp_copy['verification_status'] = 'partial'
+                                bp_copy.pop('validation_binding', None)
+                                break
+
                     stage_bp_dir = ensure_within(stage_dir / bp_id, tpath)
                     stage_bp_dir.mkdir(parents=True, exist_ok=True)
                     final_bp_dir = blueprints_out_root / bp_id
@@ -1157,23 +1209,6 @@ class TaskStore:
                                     'saved_at': r.get('saved_at'),
                                 }
                             )
-
-                    raw_sources = bp_copy.get('sources') if isinstance(bp_copy.get('sources'), list) else []
-                    if bp_copy.get('verification_status') == 'verified':
-                        fc_verified = bool(ev.get('verified_full_context_ids'))
-                        for src in raw_sources:
-                            if not isinstance(src, dict):
-                                continue
-                            sev_id = src.get('evidence_id')
-                            spath = str(src.get('path') or '').strip().lstrip('./')
-                            if sev_id and sev_id not in ev['verified_records_by_id']:
-                                bp_copy['verification_status'] = 'partial'
-                                bp_copy.pop('validation_binding', None)
-                                break
-                            if spath == 'evidence/full_domain_context.jsonl' and not fc_verified:
-                                bp_copy['verification_status'] = 'partial'
-                                bp_copy.pop('validation_binding', None)
-                                break
                     raw_sections = bp_copy.get('sections') if isinstance(bp_copy.get('sections'), list) else []
                     raw_additions = bp_copy.get('writer_additions')
                     additions = raw_additions if isinstance(raw_additions, list) else ([str(raw_additions)] if raw_additions else [])
@@ -1677,6 +1712,16 @@ class TaskStore:
         q_cli = shlex.quote(cli_abs)
         q_tdir = shlex.quote(str(tpath))
         q_actor = shlex.quote(clean_actor)
+        kb_path = meta.get('kb_path')
+        kb_mode = meta.get('kb_mode') or ('local' if kb_path else 'remote')
+        kb_flags = ''
+        kb_line = ''
+        if kb_path and kb_mode in ('local', 'federated'):
+            kb_flags = f' --kb {shlex.quote(str(kb_path))}' + (' --federate' if kb_mode == 'federated' else '')
+            kb_line = f'- **Knowledge Backend**: `{kb_mode}` (`{kb_path}`)\n'
+        fetch_hint = '`kb-fetch <paper_id>` / `web-fetch`' if kb_path else '`web-fetch`'
+        api_base = meta.get('api_base_url')
+        ret_base_flag = f' --base {shlex.quote(api_base)}' if (api_base and api_base != PUBLIC_API and kb_mode != 'local') else ''
 
         full_ctx_note = ''
         if meta.get('knowledge_mode') == 'full':
@@ -1692,7 +1737,7 @@ class TaskStore:
                 full_ctx_note = (
                     f'- **Full Knowledge Mode (read-only)**: Read the parent-exported `{tpath}/evidence/full_domain_context.jsonl` '
                     f'completely in chunks without writing into `{tpath}` (if absent, ask parent coordinator to export it or write to an external scratch folder via '
-                    f'`python3 {q_cli} domain-context {q_dom} --no-log --output-dir <scratch_dir>`).\n'
+                    f'`python3 {q_cli} domain-context {q_dom} --no-log{kb_flags}{ret_base_flag} --output-dir <scratch_dir>`).\n'
                 )
 
         if access_mode == 'shared-write':
@@ -1704,7 +1749,7 @@ class TaskStore:
                     f'so snapshots and shards isolate safely to your actor ledger.\n'
                     f'3. Pursue bold yet grounded hypotheses (do not discard promising ideas solely because experiments '
                     f'are unrun or budgets undecided, yet repair real duplication/contradictions substantively); apply '
-                    f'G01–G06 flexibly and complete all 3 web cross-check stages (fetch `>= 3` key prior-work sources via `web-fetch`).\n'
+                    f'G01–G06 flexibly and complete all 3 web cross-check stages (fetch `>= 3` key prior-work sources via {fetch_hint}).\n'
                     f'4. Do NOT inspect sibling workers\' drafts under `{tpath}/ideas/` before submitting.\n'
                     f'5. Save complete Idea Card JSON via `save-idea --file <idea.json> --task-dir {q_tdir} --actor {q_actor} --require-web-crosscheck`, '
                     f'then confirm `validate`.'
@@ -1754,11 +1799,9 @@ class TaskStore:
             }[role]
             write_rules = 'run `validate` before reporting back, never fabricate IDs/citations, and never spawn nested CLI processes.'
         else:
-            api_base = meta.get('api_base_url')
-            base_flag = f' --base {shlex.quote(api_base)}' if (api_base and api_base != PUBLIC_API) else ''
-            shared_cmd = f'python3 {q_cli} <command> --no-log{base_flag}'
+            shared_cmd = f'python3 {q_cli} <command> --no-log{kb_flags}{ret_base_flag}'
             role_notes = {
-                'explore': 'Read `ideation.md` & `novelty-crosscheck.md`; pursue bold-yet-grounded claims across G01–G06 with >=3 fetched works.',
+                'explore': f'Read `ideation.md` & `novelty-crosscheck.md`; pursue bold-yet-grounded claims across G01–G06 with >=3 fetched works (via {fetch_hint}).',
                 'critique': 'Read `collaboration.md`; critique peers only (never self-critique), treat unrun experiments tolerantly, flag real logic/overlap flaws.',
                 'revise': 'Read `collaboration.md`; include point-by-point `responses[]` for every critic, keep bold sound claims, fix real flaws via retain/revise/withdraw on own cards only.',
                 'select': 'Read `collaboration.md`; critiques are evidence leads not votes, prioritize Novelty+Importance then Soundness, keep cards unchanged.',
@@ -1785,6 +1828,7 @@ class TaskStore:
             f'- **Tasks Root**: `{tpath.parent}`\n'
             f'- **Actor ID**: `{clean_actor}`\n'
             f'- **Requested Mode / Knowledge**: `{requested_mode}` / `{meta.get("knowledge_mode", "api")}`\n'
+            f'{kb_line}'
             f'- **Research question**: {meta["question"]}\n'
             f'- **Scope & constraints**: {scope_text}\n'
             f'- **Primary domain**: `{domain_note}`\n'

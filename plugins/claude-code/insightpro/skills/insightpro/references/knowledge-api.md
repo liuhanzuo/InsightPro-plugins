@@ -22,7 +22,9 @@ counts remain identical).
 | Full domain export (optional) | `domain-context <domain_id>` | Writes complete paginated `full_domain_context.jsonl` |
 | Scholarly index search | `web-search "<query>" --source arxiv\|openalex\|crossref\|datacite [--sort date]` | Auto-logs captured snapshot when `--task-dir` is set |
 | Forward citations | `web-citing "<arxiv_id \| doi \| exact_title>"` | OpenAlex primary, Semantic Scholar fallback |
-| Read source excerpt | `web-fetch <https_url> [--start 0] [--chars 18000] [--find "Method"]` | Cached HTML/PDF (`pdftotext`) reader; max 12 MB |
+| Read source excerpt | `web-fetch <https_url> [--start 0] [--chars 18000] [--find "Method"]` | Cached HTML/PDF (`PyMuPDF`/`pypdf`/`pdftotext`) reader; max 12 MB |
+| Read local KB full text | `kb-fetch <paper_id \| arxiv_id \| kb_uri> [--start 0] [--chars 18000]` | Requires `--kb` / `--kb`-initialized task; captures `source_type="paper"` |
+| Local KB & federation | Pass `--kb <kb_dir>` (and optional `--federate`) to retrieval commands & `init-task` | See `references/local-kb.md` for `kb build` & `prepare-batch` workflows |
 
 ## 2. Retrieval Strategy & Craft
 
@@ -44,7 +46,8 @@ counts remain identical).
    manageable chunks—never treat download completion as reading.
 5. **Verify before citing.** An entry summary abstracts multiple member papers whose individual
    conditions may differ. Open `entry <id>` to inspect `works_when` / `fails_when`, inspect key papers via
-   `paper` / `papers`, and read actual excerpts of `>= 3` key prior works via `web-fetch`. Check
+   `paper` / `papers`, and read actual excerpts of `>= 3` key prior works via `web-fetch` (and/or
+   `kb-fetch` for local KB papers; public `web-search`/`web-fetch` is still required for `novelty_check`). Check
    `source_card_available`: metadata-only records have no extracted thesis/insight fields.
 
 ## 3. Evidence Capture & Degraded Operation

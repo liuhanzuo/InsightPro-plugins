@@ -8,7 +8,11 @@ import sys
 
 from . import CORE_VERSION, PUBLIC_API, SCHEMA_VERSION
 from .artifacts.store import ACCESS_MODES, KNOWLEDGE_MODES, TASK_MODES, WORKER_ROLES, TaskStore
-from .evidence.ledger import EvidenceLedger, extract_verified_evidence
+from .evidence.ledger import EvidenceLedger, expected_origins_for_task, extract_verified_evidence
+from .kb.pipeline import kb_build, kb_ingest_batch, kb_init, kb_prepare_batch, kb_status
+from .kb.server import create_kb_server
+from .kb.store import LocalKBStore, inspect_kb
+from .knowledge.backend import resolve_backend
 from .knowledge.client import (
     APIError,
     InsightProClient,
@@ -50,7 +54,9 @@ def _make_ledger_and_client(args):
     base = getattr(args, 'base', None)
     no_log = bool(getattr(args, 'no_log', False))
     ledger = None
+    task_meta = None
     if tdir is not None:
+        task_meta = TaskStore(getattr(args, 'tasks_root', None)).load_task(tdir)
         ledger = EvidenceLedger.for_task(
             tdir,
             actor=actor,
@@ -58,11 +64,14 @@ def _make_ledger_and_client(args):
             enabled=False if no_log else None,
         )
     effective_base = base or (ledger.base_url if ledger else None)
-    client = InsightProClient(
+    client = resolve_backend(
+        kb_path=getattr(args, 'kb', None),
+        federate=bool(getattr(args, 'federate', False)),
         base_url=effective_base,
         lang=args.lang,
         timeout=args.timeout,
         ledger=ledger,
+        task_meta=task_meta,
     )
     return tdir, ledger, client
 
@@ -83,7 +92,12 @@ def _cmd_stats(args):
 def _cmd_domains(args):
     _, _, client = _make_ledger_and_client(args)
     r = client.domains_search(' '.join(args.query), limit=args.limit, evidence=args.evidence)
-    return r if args.json else fmt_domains_search(r, args.width)
+    if args.json:
+        return r
+    txt = fmt_domains_search(r, args.width)
+    if r.get('remote_warning'):
+        txt += f'\n[remote_warning] {r["remote_warning"]}'
+    return txt
 
 
 def _cmd_names(args):
@@ -138,7 +152,10 @@ def _cmd_semantic(args):
     )
     if args.json:
         return r
-    return '\n'.join(fmt_entry(e, args.width) for e in r.get('data') or []) or 'No entries returned.'
+    txt = '\n'.join(fmt_entry(e, args.width) for e in r.get('data') or []) or 'No entries returned.'
+    if r.get('remote_warning'):
+        txt += f'\n[remote_warning] {r["remote_warning"]}'
+    return txt
 
 
 def _cmd_search(args):
@@ -159,7 +176,11 @@ def _cmd_search(args):
     if not out:
         out.append('No lexical match. Try: semantic "<description>" or --mode any.')
     note = page_note(r.get('page'))
-    return '\n'.join(out + ([note] if note else []))
+    if note:
+        out.append(note)
+    if r.get('remote_warning'):
+        out.append(f'[remote_warning] {r["remote_warning"]}')
+    return '\n'.join(out)
 
 
 def _cmd_entry(args):
@@ -204,7 +225,7 @@ def _cmd_paper(args):
         return res
     if not papers:
         return f'No InsightPro paper matched {args.id} (the library covers only part of the literature).'
-    return '\n\n'.join(fmt_paper(p, client.base, args.width) for p in papers)
+    return '\n\n'.join(fmt_paper(p, p.get('_origin_uri') or client.base, args.width) for p in papers)
 
 
 def _cmd_papers(args):
@@ -213,9 +234,13 @@ def _cmd_papers(args):
     if args.json:
         return r
     data = r['data']
-    out = [fmt_paper(p, client.base, args.width) for p in data.get('papers') or []]
+    out = [fmt_paper(p, p.get('_origin_uri') or client.base, args.width) for p in data.get('papers') or []]
     if data.get('missing_ids'):
         out.append(f'missing ids: {", ".join(map(str, data["missing_ids"]))}')
+    if data.get('unavailable_ids'):
+        out.append(f'unavailable remote ids: {", ".join(map(str, data["unavailable_ids"]))}')
+    if r.get('remote_warning'):
+        out.append(f'[remote_warning] {r["remote_warning"]}')
     return '\n\n'.join(out)
 
 
@@ -284,6 +309,16 @@ def _cmd_web_fetch(args):
 
 def _cmd_init_task(args):
     store = TaskStore(getattr(args, 'tasks_root', None))
+    raw_kb = getattr(args, 'kb', None) or os.environ.get('INSIGHTPRO_KB_PATH')
+    federate = bool(getattr(args, 'federate', False) or os.environ.get('INSIGHTPRO_KB_FEDERATE') == '1')
+    kb_path = None
+    kb_origin = None
+    if raw_kb:
+        kb_store = LocalKBStore(raw_kb)
+        kb_path = str(kb_store.kb_dir)
+        kb_origin = kb_store.origin_uri
+    elif federate:
+        raise ValueError('--federate requires --kb <path>')
     tdir, meta = store.init_task(
         question=args.question,
         scope=args.scope,
@@ -295,6 +330,9 @@ def _cmd_init_task(args):
         harness=args.harness,
         model=args.model,
         api_base_url=args.base or os.environ.get('INSIGHTPRO_API_BASE_URL') or PUBLIC_API,
+        kb_path=kb_path,
+        kb_origin=kb_origin,
+        federate=federate,
         logging_enabled=not args.no_log,
     )
     return {'ok': True, 'task_id': meta['task_id'], 'task_dir': str(tdir), 'task': meta}
@@ -306,7 +344,11 @@ def _cmd_task_status(args):
     if tdir is None:
         return {'ok': True, 'tasks_root': str(store.tasks_root), 'tasks': store.list_tasks()}
     meta = store.load_task(tdir)
-    ev = extract_verified_evidence(tpath := tdir, expected_base_url=meta.get('api_base_url'))
+    ev = extract_verified_evidence(
+        tpath := tdir,
+        expected_base_url=meta.get('api_base_url'),
+        allowed_origins=expected_origins_for_task(meta),
+    )
     raw_ideas = store.list_ideas(tpath)
     raw_ownership = store.list_idea_ownership(tpath)
     raw_reviews = store.list_reviews(tpath)
@@ -355,6 +397,10 @@ def _cmd_register_evidence(args):
     tdir = _resolve_task_dir(args)
     if tdir is None:
         raise ValueError('register-evidence requires --task-dir or --task-id')
+    if args.source_type == 'full_context':
+        raise ValueError('Manual register-evidence cannot mint full_context receipts; use domain-context instead')
+    if args.url and str(args.url).strip().lower().startswith('kb://'):
+        raise ValueError('Manual register-evidence cannot forge kb:// URIs; use kb-fetch with --kb')
     ledger = EvidenceLedger.for_task(tdir, actor=args.actor, enabled=False if args.no_log else None)
     raw_content = Path(args.content_file).read_text(encoding='utf-8') if args.content_file else args.content
     content = raw_content
@@ -596,9 +642,107 @@ def _cmd_worker_brief(args):
     return res if args.json else res['brief']
 
 
+def _cmd_kb_fetch(args):
+    _, _, backend = _make_ledger_and_client(args)
+    if not hasattr(backend, 'fetch_paper_text'):
+        raise ValueError('kb-fetch requires --kb <path> or a task initialized with --kb')
+    return backend.fetch_paper_text(args.key, start=args.start, chars=args.chars, find=args.find)
+
+
+def _cmd_kb_init(args):
+    return kb_init(
+        args.kb_dir,
+        domain_id=args.domain,
+        name=args.name,
+        description=args.description,
+        kb_id=args.kb_id,
+    )
+
+
+def _cmd_kb_build(args):
+    return kb_build(
+        args.kb_dir,
+        inputs=args.input,
+        domain_id=args.domain,
+        name=args.name,
+        description=args.description,
+        add=args.add,
+        mode=args.mode,
+        llm_provider=args.llm_provider or os.environ.get('INSIGHTPRO_LLM_PROVIDER') or 'openai-responses',
+        llm_base_url=args.llm_base_url or os.environ.get('INSIGHTPRO_LLM_BASE_URL'),
+        llm_model=args.llm_model or os.environ.get('INSIGHTPRO_LLM_MODEL'),
+        llm_reduce_model=args.llm_reduce_model or os.environ.get('INSIGHTPRO_LLM_REDUCE_MODEL'),
+        llm_api_key_env=args.llm_api_key_env or os.environ.get('INSIGHTPRO_LLM_API_KEY_ENV'),
+        llm_workers=args.llm_workers,
+        cpu_workers=args.cpu_workers,
+        embed=args.embed,
+        embed_model=args.embed_model,
+        timeout=args.timeout,
+    )
+
+
+def _cmd_kb_prepare_batch(args):
+    return kb_prepare_batch(
+        args.kb_dir,
+        inputs=args.input,
+        stage=args.stage,
+        shard_size=args.shard_size,
+        add=args.add,
+        domain_id=args.domain,
+        name=args.name,
+        description=args.description,
+        cpu_workers=args.cpu_workers,
+    )
+
+
+def _cmd_kb_ingest_batch(args):
+    return kb_ingest_batch(args.kb_dir, files=args.file, model_label=args.model_label)
+
+
+def _cmd_kb_status(args):
+    return kb_status(args.kb_dir)
+
+
+def _cmd_kb_inspect(args):
+    return inspect_kb(args.kb_dir, check=args.check, show_papers=args.papers, show_entries=args.entries)
+
+
+def _cmd_kb_serve(args):
+    backend = resolve_backend(
+        kb_path=args.kb_dir,
+        federate=args.federate,
+        base_url=getattr(args, 'base', None),
+        lang=args.lang,
+        timeout=args.timeout,
+    )
+    srv = create_kb_server(backend, host=args.host, port=args.port)
+    actual_port = srv.server_address[1]
+    print(
+        json.dumps(
+            {
+                'ok': True,
+                'listening': f'http://{args.host}:{actual_port}',
+                'origin_uri': backend.origin_uri,
+                'federated': bool(args.federate),
+            }
+        ),
+        flush=True,
+    )
+    try:
+        srv.serve_forever()
+    except KeyboardInterrupt:
+        pass
+    finally:
+        srv.shutdown()
+        srv.server_close()
+    return {'ok': True, 'stopped': True}
+
+
 def build_parser():
     common = argparse.ArgumentParser(add_help=False)
     common.add_argument('--base', default=argparse.SUPPRESS, help='InsightPro API root URL')
+    common.add_argument('--kb', default=argparse.SUPPRESS, help='local InsightPro KB directory or kb.sqlite path')
+    common.add_argument('--federate', action='store_true', default=argparse.SUPPRESS, help='combine --kb with remote InsightPro API')
     common.add_argument('--lang', choices=['en', 'zh'], default=argparse.SUPPRESS, help='response language (en|zh)')
     common.add_argument('--json', action='store_true', default=argparse.SUPPRESS, help='print raw JSON output')
     common.add_argument('--width', type=int, default=argparse.SUPPRESS, help='max chars per text field (0 = unlimited)')
@@ -704,6 +848,78 @@ def build_parser():
     s.add_argument('--find', default=None)
     s.set_defaults(func=_cmd_web_fetch)
 
+    s = sub.add_parser('kb-fetch', parents=[common], help='bounded local KB paper text reader with SHA-256 ledger capture')
+    s.add_argument('key', help='local paper_id, arXiv ID, or kb:// paper URI')
+    s.add_argument('--start', type=int, default=0)
+    s.add_argument('--chars', type=int, default=18000)
+    s.add_argument('--find', default=None)
+    s.set_defaults(func=_cmd_kb_fetch)
+
+    kb_parser = sub.add_parser('kb', parents=[common], help='build, inspect, and serve local InsightPro knowledge bases')
+    kb_sub = kb_parser.add_subparsers(dest='kb_cmd', required=True)
+
+    ks = kb_sub.add_parser('init', parents=[common], help='initialize a new local KB directory')
+    ks.add_argument('kb_dir')
+    ks.add_argument('--domain', required=True, help='domain slug matching ^[a-z0-9][a-z0-9-]{0,47}$')
+    ks.add_argument('--name', default=None)
+    ks.add_argument('--description', default='')
+    ks.add_argument('--kb-id', default=None)
+    ks.set_defaults(func=_cmd_kb_init)
+
+    ks = kb_sub.add_parser('build', parents=[common], help='ingest PDF/TeX papers and distill a local KB')
+    ks.add_argument('kb_dir')
+    ks.add_argument('--input', action='append', required=True, help='paper file, directory, or archive (repeatable)')
+    ks.add_argument('--domain', default=None)
+    ks.add_argument('--name', default=None)
+    ks.add_argument('--description', default='')
+    ks.add_argument('--add', action='store_true', help='incrementally add new papers to an existing KB')
+    ks.add_argument('--mode', choices=['llm', 'heuristic'], default='llm')
+    ks.add_argument('--llm-provider', choices=['openai-responses', 'openai-chat', 'anthropic'], default=None)
+    ks.add_argument('--llm-base-url', default=None)
+    ks.add_argument('--llm-model', default=None)
+    ks.add_argument('--llm-reduce-model', default=None)
+    ks.add_argument('--llm-api-key-env', default=None)
+    ks.add_argument('--llm-workers', type=int, default=16)
+    ks.add_argument('--cpu-workers', type=int, default=None)
+    ks.add_argument('--embed', action='store_true')
+    ks.add_argument('--embed-model', default='text-embedding-3-small')
+    ks.set_defaults(func=_cmd_kb_build)
+
+    ks = kb_sub.add_parser('prepare-batch', parents=[common], help='prepare host-agent batch shards (no separate API key needed)')
+    ks.add_argument('kb_dir')
+    ks.add_argument('--input', action='append', default=None)
+    ks.add_argument('--stage', choices=['auto', 'map', 'reduce'], default='auto')
+    ks.add_argument('--shard-size', type=int, default=5)
+    ks.add_argument('--add', action='store_true')
+    ks.add_argument('--domain', default=None)
+    ks.add_argument('--name', default=None)
+    ks.add_argument('--description', default='')
+    ks.add_argument('--cpu-workers', type=int, default=None)
+    ks.set_defaults(func=_cmd_kb_prepare_batch)
+
+    ks = kb_sub.add_parser('ingest-batch', parents=[common], help='validate host-agent batch outputs and compile kb.sqlite')
+    ks.add_argument('kb_dir')
+    ks.add_argument('--file', action='append', default=None)
+    ks.add_argument('--model-label', default='host-batch')
+    ks.set_defaults(func=_cmd_kb_ingest_batch)
+
+    ks = kb_sub.add_parser('status', parents=[common], help='inspect local KB build checkpoints and counts')
+    ks.add_argument('kb_dir')
+    ks.set_defaults(func=_cmd_kb_status)
+
+    ks = kb_sub.add_parser('inspect', parents=[common], help='verify local KB schema, FTS, and cursor invariants')
+    ks.add_argument('kb_dir')
+    ks.add_argument('--check', action='store_true')
+    ks.add_argument('--papers', action='store_true')
+    ks.add_argument('--entries', action='store_true')
+    ks.set_defaults(func=_cmd_kb_inspect)
+
+    ks = kb_sub.add_parser('serve', parents=[common], help='run read-only localhost /api/v1/* server for a local KB')
+    ks.add_argument('kb_dir')
+    ks.add_argument('--host', default='127.0.0.1')
+    ks.add_argument('--port', type=int, default=8765)
+    ks.set_defaults(func=_cmd_kb_serve)
+
     s = sub.add_parser('init-task', parents=[common], help='initialize a task workspace')
     s.add_argument('--question', required=True)
     s.add_argument('--scope', default='')
@@ -793,6 +1009,8 @@ def main(argv=None):
     args._explicit_actor = getattr(args, 'actor', None)
     defaults = {
         'base': None,
+        'kb': None,
+        'federate': False,
         'lang': 'en',
         'json': False,
         'width': 320,

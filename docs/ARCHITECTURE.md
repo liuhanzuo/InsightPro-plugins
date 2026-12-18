@@ -13,20 +13,22 @@ inside the user's active session.
 core/
   VERSION                          # Canonical Core & Adapter version
   metadata.json                    # Single source of truth for discovery metadata
-  schemas/                         # Draft 2020-12 JSON Schemas (incl. blueprint.schema.json)
+  schemas/                         # Draft 2020-12 JSON Schemas (incl. blueprint + kb_* schemas)
   insightpro_core/                 # Python 3.9+ stdlib library (Single Source of Truth)
     schema.py                      # Draft 2020-12 subset validator anchored on schemas/
     utils.py                       # Portable locking (fcntl/msvcrt), symlink-safe boundaries, secret redaction
     knowledge/client.py            # Read-only InsightPro v1 HTTP client + same-origin redirect enforcement
-    knowledge/web.py               # Public arXiv / OpenAlex / Crossref / DataCite / Semantic Scholar (aligned with InsightPro web_search.py HTTPS + urllib.request.urlopen)
-    evidence/ledger.py             # Actor-sharded JSONL logs, generation gating, content-addressed snapshots
+    knowledge/backend.py           # Unified KnowledgeBackend: remote API, LocalKBBackend, FederatedKBBackend
+    knowledge/web.py               # Public arXiv / OpenAlex / Crossref / DataCite / Semantic Scholar
+    kb/                            # Local KB ingestion (TeX AST, PDF fallback), $0-resume Map-Reduce, SQLite FTS5/RRF store, localhost server
+    evidence/ledger.py             # Actor-sharded JSONL logs, generation gating, kb:// & remote snapshots
     artifacts/store.py             # Task store (.insightpro/tasks/<id>/), immutable ideas/blueprints/reviews, worker briefs
     validation/validator.py        # 3-layer validation, version-bound certification & chronological review commit
     hooks.py                       # Shared PostToolUse hook evaluator with task ownership verification
-    cli.py                         # Unified CLI exposing knowledge, web, task, evidence, worker-brief, save-blueprint, validate, export
+    cli.py                         # Unified CLI exposing knowledge, kb/*, kb-fetch, web, task, evidence, worker-brief, validate, export
     __main__.py                    # Enables `python3 -m insightpro_core`
   insightpro_cli.py                # Executable CLI entrypoint
-  skills/insightpro/               # Soft Core SKILL.md, references/, and per-harness adapters/*.md
+  skills/insightpro/               # Soft Core SKILL.md, references/ (incl. local-kb.md), and adapters/*.md
 plugins/                           # Ready-to-install harness bundles (host adapters live here; skills/ synced from core/)
   agy/insightpro/                  # Antigravity root manifest, PostToolUse hook, AGENTS.md rules
   codex/insightpro/                # Codex .codex-plugin manifest
@@ -89,10 +91,11 @@ decoupled from host CLI session IDs:
    invariants, and peer critique / decision ownership (`CRITIQUE_TARGET_MISMATCH`, `SELF_CRITIQUE`, `DECISION_ACTOR_MISMATCH`).
 2. **Layer 2 (Evidence Integrity)**: Rejects symlinks/escapes (including Blueprint `sources[].path`), enforces
    actor-to-shard matching, verifies every ledger row's `sha256` against its immutable snapshot, verifies
+   origin binding (`https://...` or `kb://<kb_uid>` in `task.json`), isolates local `kb://` papers from public `web_evidence_records`, verifies
    cited entry IDs against verified snapshots (and hashed `full_context` receipts if present), checks
    canonical identity agreement and Union-Find alias deduplication across normalized URLs/DOIs/arXiv
-   IDs/`paper_id`/`evidence_id` (plus `paper_id <-> title` agreement), enforces `read_depth` truthfulness
-   against snapshot capabilities and index-only/fetched work thresholds (`--min-fetched-works`), enforces
+   IDs/`paper_id`/`evidence_id` (plus `paper_id <-> title` and DOI consistency checks), enforces `read_depth` truthfulness
+   against snapshot capabilities (including `kb-fetch` `source_text_sha256` / `returned_text_sha256` digests) and fetched work thresholds (`--min-fetched-works`), enforces
    independent `selection` actors (`SELECTOR_NOT_INDEPENDENT`), verifies Blueprint source-card digest/withdrawn
    invariants (`SOURCE_CARD_HASH_MISMATCH`, `SOURCE_CARD_WITHDRAWN`), and checks captured web cross-check receipts.
 3. **Layer 3 (Status Synthesis)**:
