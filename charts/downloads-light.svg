@@ -10,8 +10,8 @@
   </defs>
   <rect x="0.5" y="0.5" width="819" height="319" rx="6" fill="#ffffff" stroke="#d0d7de"/>
   <text x="20" y="26" font-size="13"><tspan font-weight="700" fill="#1f2328">liuhanzuo/InsightPro-plugins</tspan><tspan font-size="12" fill="#656d76"> · cumulative clones</tspan><tspan font-size="11" fill="#656d76"> v0.6.0</tspan></text>
-  <text x="800" y="26" text-anchor="end"><tspan font-size="16" font-weight="700" fill="#1f2328">1,194</tspan><tspan dx="8" font-size="12" font-weight="700" fill="#1a7f37">+168</tspan></text>
-  <text x="20" y="45" font-size="10.5"><tspan fill="#656d76">clones </tspan><tspan font-weight="600" fill="#1f2328">1,194 (724u/14d)</tspan><tspan fill="#8c959f"> · </tspan><tspan fill="#656d76">views </tspan><tspan font-weight="600" fill="#1f2328">372 (207u/14d)</tspan><tspan fill="#8c959f"> · </tspan><tspan fill="#656d76">15d utc</tspan></text>
+  <text x="800" y="26" text-anchor="end"><tspan font-size="16" font-weight="700" fill="#1f2328">1,194</tspan><tspan dx="8" font-size="12" font-weight="700" fill="#1a7f37">+168 today</tspan></text>
+  <text x="20" y="45" font-size="10.5"><tspan fill="#656d76">clones </tspan><tspan font-weight="600" fill="#1f2328">1,194</tspan><tspan fill="#8c959f"> · </tspan><tspan fill="#656d76">views </tspan><tspan font-weight="600" fill="#1f2328">372</tspan><tspan fill="#8c959f"> · </tspan><tspan fill="#656d76">15 days</tspan></text>
   <text x="800" y="45" text-anchor="end" font-size="10.5" fill="#656d76">2026-12-07..2026-12-21</text>
   <line x1="20" y1="56" x2="800" y2="56" stroke="#d0d7de" stroke-width="1"/>
   <line x1="60" y1="260.00" x2="64" y2="260.00" stroke="#8c959f" stroke-width="1"/>
@@ -77,6 +77,6 @@
   <text x="672.57" y="278" text-anchor="middle" font-size="10" fill="#656d76">2026-12-19</text>
   <line x1="772.00" y1="260" x2="772.00" y2="264" stroke="#8c959f" stroke-width="1"/>
   <text x="772.00" y="278" text-anchor="end" font-size="10" fill="#656d76">2026-12-21</text>
-  <text x="20" y="304" font-size="9.5" fill="#656d76">github traffic api · 14d window archived daily (repo-level incl. fetches &amp; scanners)</text>
+  <text x="20" y="304" font-size="9.5" fill="#656d76">source: github traffic</text>
   <text x="800" y="304" text-anchor="end" font-size="9.5" fill="#656d76">updated 2026-12-23 utc</text>
 </svg>
