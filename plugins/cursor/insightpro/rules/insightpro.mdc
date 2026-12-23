@@ -1,0 +1,12 @@
+---
+description: Apply only when working on an InsightPro research task (domains, insights, problems, papers, or Idea Cards).
+alwaysApply: false
+---
+
+# InsightPro Cursor Rules
+
+Apply these rules only when handling an InsightPro research task (never apply them to unrelated coding tasks):
+
+- Answer Direct Lookup questions directly from verified CLI outputs without creating `.insightpro/tasks/` directories or Idea Cards.
+- Use Cursor's built-in subagents together with `worker-brief` (passing `--access return-only` for read-only or isolated-worktree workers, or `--access shared-write` with shared `--task-dir` and distinct `--actor <worker_id>`). Never create custom `agents/` profiles and never spawn nested `agent -p` or `cursor-agent` processes.
+- For structured ideation, run `insightpro_cli.py validate --task-dir <dir> --require-web-crosscheck` before delivering Idea Cards, and freeze/cite the validated source card version (`ideas/<id>/vNNN.json`) via `save-blueprint` + `validate --blueprint-id` when expanding into a Research Blueprint.

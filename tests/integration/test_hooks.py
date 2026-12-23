@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Tests for AGY, Claude Code, Qoder, Kimi Code, ZCode, OpenCode, and Pi hook wrappers."""
+"""Tests for AGY, Claude Code, Cursor, Qoder, Kimi Code, ZCode, OpenCode, and Pi hook wrappers."""
 import json
 import os
 from pathlib import Path
@@ -12,6 +12,7 @@ import unittest
 ROOT = Path(__file__).resolve().parents[2]
 AGY_HOOK = ROOT / 'plugins' / 'agy' / 'insightpro' / 'hooks' / 'validate_artifact.py'
 CC_HOOK = ROOT / 'plugins' / 'claude-code' / 'insightpro' / 'hooks' / 'validate_artifact.py'
+CURSOR_HOOK = ROOT / 'plugins' / 'cursor' / 'insightpro' / 'hooks' / 'validate_artifact.py'
 QODER_HOOK = ROOT / 'plugins' / 'qoder' / 'insightpro' / 'hooks' / 'validate_artifact.py'
 KIMI_HOOK = ROOT / 'plugins' / 'kimi-code' / 'insightpro' / 'hooks' / 'validate_artifact.py'
 ZCODE_HOOK = ROOT / 'plugins' / 'zcode' / 'insightpro' / 'hooks' / 'validate_artifact.py'
@@ -514,6 +515,71 @@ console.log(JSON.stringify({{ unrelated, editCand, summary, failOpen, patched, n
             self.assertTrue(out['skippedErrIsUndefined'])
             self.assertEqual(out['liveRes']['structuredContent'], {'kept': 1})
             self.assertIn('[InsightPro Validation]', out['liveRes']['content'][-1]['text'])
+
+    def test_cursor_hook_command_payloads_and_boundary_safety(self):
+        bad_dir = self.tdir / 'ideas' / 'idea-cursor-hooks'
+        bad_dir.mkdir(parents=True)
+        bad_path = bad_dir / 'latest.json'
+        bad_path.write_text(json.dumps({'title': 'Incomplete'}), encoding='utf-8')
+        rel_bad = str(bad_path.resolve().relative_to(self.root.resolve()))
+
+        # 1. Literal hooks/hooks.json command with ${CURSOR_PLUGIN_ROOT} substituted (afterFileEdit)
+        cur_root = ROOT / 'plugins' / 'cursor' / 'insightpro'
+        cur_hooks = json.loads((cur_root / 'hooks' / 'hooks.json').read_text(encoding='utf-8'))
+        self.assertEqual(cur_hooks['version'], 1)
+        cmd = cur_hooks['hooks']['afterFileEdit'][0]['command'].replace('${CURSOR_PLUGIN_ROOT}', str(cur_root))
+        proc_after = subprocess.run(
+            cmd,
+            shell=True,
+            input=json.dumps({'file_path': rel_bad, 'workspace_roots': [str(self.root)]}),
+            text=True,
+            capture_output=True,
+            cwd=str(self.root),
+            timeout=30,
+        )
+        self.assertEqual(proc_after.returncode, 0, proc_after.stderr)
+        out_after = json.loads(proc_after.stdout)
+        self.assertIn('FAILED', out_after.get('additional_context', ''))
+        hook_latest = json.loads((self.tdir / 'validation' / 'hook-latest.json').read_text(encoding='utf-8'))
+        self.assertFalse(hook_latest['ok'])
+
+        # 2. postToolUse payload shape + CURSOR_PROJECT_DIR fallback
+        env = dict(os.environ, CURSOR_PROJECT_DIR=str(self.root))
+        proc_post = subprocess.run(
+            [sys.executable, str(CURSOR_HOOK)],
+            input=json.dumps({'tool_input': {'file_path': rel_bad}}),
+            text=True,
+            capture_output=True,
+            cwd='/tmp',
+            env=env,
+            timeout=30,
+        )
+        self.assertEqual(proc_post.returncode, 0, proc_post.stderr)
+        self.assertIn('FAILED', json.loads(proc_post.stdout).get('additional_context', ''))
+
+        # 2b. postToolUse skips read-only tools and errored tool calls
+        for skipped_payload in (
+            {'tool_name': 'Read', 'tool_input': {'file_path': rel_bad}},
+            {'tool_name': 'Write', 'error': 'permission denied', 'tool_input': {'file_path': rel_bad}},
+            {'tool_name': 'Edit', 'tool_response': {'isError': True}, 'tool_input': {'file_path': rel_bad}},
+        ):
+            r_skip = self._run_hook(CURSOR_HOOK, skipped_payload, self.root)
+            self.assertEqual(r_skip.returncode, 0, r_skip.stderr)
+            self.assertEqual(json.loads(r_skip.stdout), {})
+
+        # 3. Symlink escape, <symlink>/.. traversal, and NUL byte fail-open rejected
+        decoy = self.root / 'decoy-cursor'
+        decoy.mkdir()
+        (decoy / 'ideas').symlink_to(self.tdir / 'ideas')
+        traversal_path = f'{decoy}/ideas/../{bad_path.resolve().relative_to(self.tdir.resolve())}'
+        for bad_input in (
+            str(decoy / 'ideas' / 'idea-cursor-hooks' / 'latest.json'),
+            traversal_path,
+            str(bad_path) + '\x00evil',
+        ):
+            r_sym = self._run_hook(CURSOR_HOOK, {'file_path': bad_input}, self.root)
+            self.assertEqual(r_sym.returncode, 0, r_sym.stderr)
+            self.assertEqual(json.loads(r_sym.stdout), {})
 
 
 if __name__ == '__main__':

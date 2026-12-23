@@ -1,6 +1,6 @@
 {
   "name": "pi-plugin-insightpro",
-  "version": "0.8.0",
+  "version": "0.9.0",
   "description": "Pi package: Research domains, insights, problems, papers, and validated ideation",
   "type": "module",
   "license": "MIT",

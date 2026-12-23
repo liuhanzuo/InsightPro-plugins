@@ -1,7 +1,7 @@
 {
   "name": "insightpro-plugins",
   "private": true,
-  "version": "0.8.0",
+  "version": "0.9.0",
   "description": "Pi package: Research domains, insights, problems, papers, and validated ideation",
   "license": "MIT",
   "homepage": "https://lab.einsia.ai/insightpro",

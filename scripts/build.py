@@ -36,6 +36,7 @@ TARGETS = {
     'agy': PLUGINS / 'agy' / 'insightpro',
     'codex': PLUGINS / 'codex' / 'insightpro',
     'claude-code': PLUGINS / 'claude-code' / 'insightpro',
+    'cursor': PLUGINS / 'cursor' / 'insightpro',
     'dsh': PLUGINS / 'dsh' / 'insightpro',
     'infinity': PLUGINS / 'infinity' / 'insightpro',
     'kimi-code': PLUGINS / 'kimi-code' / 'insightpro',
@@ -47,6 +48,7 @@ TARGETS = {
 
 MARKETPLACE_PATHS = (
     '.claude-plugin/marketplace.json',
+    '.cursor-plugin/marketplace.json',
     '.qoder-plugin/marketplace.json',
     '.kimi-code/marketplace.json',
     '.zcode-plugin/marketplace.json',
@@ -315,6 +317,15 @@ def sync_target(harness, dst_dir, meta):
         for py in (dst_dir / 'hooks').glob('*.py'):
             py.chmod(0o755)
 
+    elif harness == 'cursor':
+        stamp_manifest(
+            dst_dir / '.cursor-plugin' / 'plugin.json',
+            meta,
+            extra_updates=lambda d: d.update({'displayName': meta['displayName']}),
+        )
+        for py in (dst_dir / 'hooks').glob('*.py'):
+            py.chmod(0o755)
+
     elif harness == 'qoder':
         stamp_manifest(
             dst_dir / '.qoder-plugin' / 'plugin.json',
@@ -455,6 +466,26 @@ def sync_marketplaces(root_dir=ROOT, plugins_root=PLUGINS, meta=None, mp_cfg=Non
                     'name': meta['name'],
                     'source': './plugins/claude-code/insightpro',
                     'version': CORE_VERSION,
+                    'description': meta['shortDescription'],
+                }
+            ],
+        },
+    )
+
+    # Cursor plugin marketplace (.cursor-plugin/marketplace.json, strict additionalProperties: false)
+    cursor_mp = root_dir / '.cursor-plugin' / 'marketplace.json'
+    write_json(
+        cursor_mp,
+        {
+            'name': meta['name'],
+            'owner': {'name': meta['author']['name']},
+            'metadata': {
+                'description': meta['shortDescription'],
+            },
+            'plugins': [
+                {
+                    'name': meta['name'],
+                    'source': 'plugins/cursor/insightpro',
                     'description': meta['shortDescription'],
                 }
             ],

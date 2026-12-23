@@ -1,0 +1,16 @@
+{
+  "name": "insightpro",
+  "owner": {
+    "name": "liuhanzuo"
+  },
+  "metadata": {
+    "description": "Research domains, insights, problems, papers, and validated ideation"
+  },
+  "plugins": [
+    {
+      "name": "insightpro",
+      "source": "plugins/cursor/insightpro",
+      "description": "Research domains, insights, problems, papers, and validated ideation"
+    }
+  ]
+}

@@ -15,6 +15,7 @@ HARNESSES = {
     'agy': PLUGINS / 'agy' / 'insightpro',
     'codex': PLUGINS / 'codex' / 'insightpro',
     'claude-code': PLUGINS / 'claude-code' / 'insightpro',
+    'cursor': PLUGINS / 'cursor' / 'insightpro',
     'dsh': PLUGINS / 'dsh' / 'insightpro',
     'infinity': PLUGINS / 'infinity' / 'insightpro',
     'kimi-code': PLUGINS / 'kimi-code' / 'insightpro',
@@ -52,6 +53,10 @@ class PackagingTests(unittest.TestCase):
             json.loads((HARNESSES['claude-code'] / '.claude-plugin' / 'plugin.json').read_text())['version'],
             expected_version,
         )
+        cursor_manifest = json.loads((HARNESSES['cursor'] / '.cursor-plugin' / 'plugin.json').read_text())
+        self.assertEqual(cursor_manifest['version'], expected_version)
+        for comp_rel in (cursor_manifest['skills'], cursor_manifest['rules'], cursor_manifest['hooks']):
+            self.assertTrue((HARNESSES['cursor'] / comp_rel).exists(), comp_rel)
         self.assertEqual(
             json.loads((HARNESSES['qoder'] / '.qoder-plugin' / 'plugin.json').read_text())['version'],
             expected_version,
@@ -102,7 +107,7 @@ class PackagingTests(unittest.TestCase):
             self.assertEqual(manifest['adapter'], harness)
             self.assertIn('source_tree_sha256', manifest)
             self.assertTrue((pdir / 'skills' / 'insightpro' / 'resources' / 'skill_metadata.json').is_file())
-            if harness in ('claude-code', 'qoder', 'kimi-code', 'zcode'):
+            if harness in ('claude-code', 'cursor', 'qoder', 'kimi-code', 'zcode'):
                 self.assertNotIn('allowed-tools:', skill_md.read_text(encoding='utf-8'))
             for rel, expected_sha in manifest['files'].items():
                 actual_sha = hashlib.sha256((pdir / rel).read_bytes()).hexdigest()
@@ -145,6 +150,14 @@ class PackagingTests(unittest.TestCase):
             self.assertEqual(csrc, plugin_rel, mp_rel)
             self.assertEqual(cm['plugins'][0]['version'], expected_version, mp_rel)
             self.assertTrue((ROOT / csrc / manifest_dir / 'plugin.json').is_file(), mp_rel)
+
+        # Cursor marketplace (.cursor-plugin/marketplace.json, strict schema)
+        cur_mp = json.loads((ROOT / '.cursor-plugin' / 'marketplace.json').read_text())
+        self.assertEqual(set(cur_mp.keys()), {'name', 'owner', 'metadata', 'plugins'})
+        cur_entry = cur_mp['plugins'][0]
+        self.assertEqual(set(cur_entry.keys()), {'name', 'source', 'description'})
+        self.assertEqual(cur_entry['source'], 'plugins/cursor/insightpro')
+        self.assertTrue((ROOT / cur_entry['source'] / '.cursor-plugin' / 'plugin.json').is_file())
 
         # Codex
         xm = json.loads((ROOT / '.agents' / 'plugins' / 'marketplace.json').read_text())

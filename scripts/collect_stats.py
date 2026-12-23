@@ -27,13 +27,14 @@ DATE_RE = re.compile(r'^\d{4}-\d{2}-\d{2}$')
 _XML_CTRL_RE = re.compile(r'[\x00-\x08\x0b\x0c\x0e-\x1f]')
 GITHUB_API = 'https://api.github.com'
 NPM_API = 'https://api.npmjs.org'
-SUPPORTED_HARNESSES = ('AGY', 'Claude Code', 'Codex', 'DSH', 'Infinity', 'Kimi Code', 'OpenCode', 'Pi', 'Qoder', 'ZCode')
+SUPPORTED_HARNESSES = ('AGY', 'Claude Code', 'Codex', 'Cursor', 'DSH', 'Infinity', 'Kimi Code', 'OpenCode', 'Pi', 'Qoder', 'ZCode')
 HARNESS_SUMMARY = ' · '.join(SUPPORTED_HARNESSES)
 
 _PATH_CATEGORY_RULES = (
     ('agy', ('/plugins/agy', '/.antigravity-plugin')),
     ('claude-code', ('/plugins/claude-code', '/.claude-plugin')),
     ('codex', ('/plugins/codex', '/.agents/plugins/marketplace.json')),
+    ('cursor', ('/plugins/cursor', '/.cursor-plugin', '/.cursor')),
     ('dsh', ('/plugins/dsh', '/.dsh')),
     ('infinity', ('/plugins/infinity', '/.infinity')),
     ('kimi-code', ('/plugins/kimi-code', '/.kimi-code', '/.kimi-plugin')),
