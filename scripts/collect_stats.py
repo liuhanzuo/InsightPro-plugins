@@ -892,6 +892,7 @@ def _render_cumulative_svg(
     accent,
     footer_left,
     updated_day,
+    total_unit='',
 ):
     """Minimalist pure-accumulative monospace engineering plot (820x320)."""
     if theme not in SVG_THEMES:
@@ -941,9 +942,14 @@ def _render_cumulative_svg(
         f'<tspan font-size="11" fill="{c["muted"]}"> v{_esc(version)}</tspan>'
         f'{demo_span}</text>'
     )
+    unit_span = (
+        f'<tspan dx="5" font-size="11" font-weight="400" fill="{c["muted"]}">{_esc(total_unit)}</tspan>'
+        if total_unit else ''
+    )
     parts.append(
         f'  <text x="{W - 20}" y="26" text-anchor="end">'
         f'<tspan font-size="16" font-weight="700" fill="{c["ink"]}">{_esc(f"{hero_total:,}")}</tspan>'
+        f'{unit_span}'
         f'<tspan dx="8" font-size="12" font-weight="700" fill="{accent}">+{_esc(f"{latest_daily:,}")} today</tspan></text>'
     )
 
@@ -1139,19 +1145,21 @@ def render_cumulative_svg(stats_doc, theme='light'):
     if usage_available:
         meta_pairs.append(('api', f'{api_calls:,}'))
 
-    metric_label = 'cumulative clones & downloads' if rel_npm_total > 0 else 'cumulative clones'
+    metric_label = 'cumulative'
+    total_unit = f'plugin download{"s" if cum_total != 1 else ""} in total'
     date_range = f'{first_date}..{latest_date}' if (first_date and latest_date) else (latest_date or updated_day)
     points = _build_chart_points(stats_doc.get('daily'), cum_key='cumulative_total', daily_key='daily_total')
 
     return _render_cumulative_svg(
         theme=theme,
         grad_id=f'cumGrad_{theme}',
-        aria_label=f'{repo} {metric_label} chart',
+        aria_label=f'{repo} cumulative plugin downloads chart',
         repo=repo,
         metric_label=metric_label,
         version=version,
         is_demo=is_demo,
         hero_total=cum_total,
+        total_unit=total_unit,
         latest_daily=latest_daily,
         meta_pairs=meta_pairs,
         date_range=date_range,
