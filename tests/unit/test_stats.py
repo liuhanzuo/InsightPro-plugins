@@ -247,7 +247,12 @@ class StatsCollectorTests(unittest.TestCase):
         self.assertEqual(badges['unique-cloners.json']['label'], 'unique cloners (14d)')
         self.assertEqual(badges['unique-cloners.json']['message'], '0')
         svg = collect_stats.render_cumulative_svg(doc, theme='light')
-        self.assertIn('0u/14d', svg)
+        self.assertIn('+10 today', svg)
+        self.assertIn('clones ', svg)
+        self.assertIn('views ', svg)
+        self.assertIn('1 day', svg)
+        self.assertIn('source: github traffic', svg)
+        self.assertNotIn('u/14d', svg)
         self.assertNotIn('u sum', svg)
 
     def test_transient_usage_outage_preserves_historical_chart_and_badge(self):
