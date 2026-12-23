@@ -51,6 +51,7 @@ MARKETPLACE_PATHS = (
 )
 
 COMMIT_SHA_RE = re.compile(r'^[0-9a-f]{40}$')
+RELEASE_TAG_RE = re.compile(r'^v[0-9A-Za-z._-]+$')
 IGNORE_PATTERNS = shutil.ignore_patterns('__pycache__', '*.pyc', '*.pyo', '.DS_Store')
 
 
@@ -83,17 +84,57 @@ def load_marketplace_config(config_path=MARKETPLACE_CONFIG_PATH):
     ts = cfg.get('dshPublishTimestamp')
     if isinstance(ts, bool) or not isinstance(ts, int) or ts < 0 or ts >= 10**11:
         raise ValueError(f'{config_path}: dshPublishTimestamp must be an integer Unix seconds in [0, 10^11)')
-    return {'gitRef': git_ref, 'dshCommit': commit, 'dshPublishTimestamp': ts}
+    agy_src = str(cfg.get('agyArchiveSource', 'raw')).strip().lower()
+    if agy_src not in ('raw', 'release'):
+        raise ValueError(f"{config_path}: agyArchiveSource must be 'raw' or 'release', got {agy_src!r}")
+    agy_tag = str(cfg.get('agyReleaseTag', f'v{CORE_VERSION}')).strip()
+    if not RELEASE_TAG_RE.match(agy_tag) or '..' in agy_tag:
+        raise ValueError(f'{config_path}: agyReleaseTag must match ^v[0-9A-Za-z._-]+$ without "..", got {agy_tag!r}')
+    if agy_src == 'release' and agy_tag != f'v{CORE_VERSION}':
+        raise ValueError(
+            f"{config_path}: agyReleaseTag ({agy_tag!r}) must match core/VERSION ('v{CORE_VERSION}') "
+            "when agyArchiveSource is 'release'"
+        )
+    return {
+        'gitRef': git_ref,
+        'dshCommit': commit,
+        'dshPublishTimestamp': ts,
+        'agyArchiveSource': agy_src,
+        'agyReleaseTag': agy_tag,
+    }
+
+
+def _github_owner_repo(repo_url):
+    parts = urlsplit(str(repo_url).strip())
+    if (
+        parts.scheme != 'https'
+        or parts.netloc.lower() != 'github.com'
+        or parts.username
+        or parts.password
+        or parts.query
+        or parts.fragment
+    ):
+        raise ValueError(f'Expected https://github.com/<owner>/<repo> URL, got {repo_url!r}')
+    segs = [s for s in parts.path.strip('/').split('/') if s]
+    if len(segs) != 2:
+        raise ValueError(f'Expected owner/repo path in {repo_url!r}')
+    return segs[0], segs[1]
 
 
 def _github_raw_base(repo_url, git_ref):
-    parts = urlsplit(str(repo_url).strip())
-    if parts.scheme != 'https' or parts.netloc.lower() != 'github.com':
-        raise ValueError(f'Expected https://github.com/<owner>/<repo> URL, got {repo_url!r}')
-    segs = [s for s in parts.path.strip('/').split('/') if s]
-    if len(segs) < 2:
-        raise ValueError(f'Expected owner/repo path in {repo_url!r}')
-    return f'https://raw.githubusercontent.com/{segs[0]}/{segs[1]}/{git_ref}'
+    owner, repo = _github_owner_repo(repo_url)
+    return f'https://raw.githubusercontent.com/{owner}/{repo}/{git_ref}'
+
+
+def _agy_archive_url(repo_url, mp_cfg):
+    owner, repo = _github_owner_repo(repo_url)
+    if mp_cfg.get('agyArchiveSource', 'raw') == 'release':
+        tag = str(mp_cfg.get('agyReleaseTag') or f'v{CORE_VERSION}').strip()
+        if not RELEASE_TAG_RE.match(tag) or '..' in tag:
+            raise ValueError(f'Invalid agyReleaseTag: {tag!r}')
+        return f'https://github.com/{owner}/{repo}/releases/download/{tag}/insightpro.zip'
+    git_ref = mp_cfg['gitRef']
+    return f'https://raw.githubusercontent.com/{owner}/{repo}/{git_ref}/.antigravity-plugin/dist/insightpro.zip'
 
 
 def _is_generated_target_rel(harness, rel_posix):
@@ -419,7 +460,7 @@ def sync_marketplaces(root_dir=ROOT, plugins_root=PLUGINS, meta=None, mp_cfg=Non
     agy_plugin_dir = plugins_root / 'agy' / 'insightpro'
     agy_zip_path = root_dir / '.antigravity-plugin' / 'dist' / 'insightpro.zip'
     _, agy_zip_sha256 = build_agy_archive(agy_plugin_dir, agy_zip_path)
-    raw_base = _github_raw_base(meta['repository'], mp_cfg['gitRef'])
+    agy_archive_url = _agy_archive_url(meta['repository'], mp_cfg)
     agy_mp = root_dir / '.antigravity-plugin' / 'marketplace.json'
     write_json(
         agy_mp,
@@ -443,7 +484,7 @@ def sync_marketplaces(root_dir=ROOT, plugins_root=PLUGINS, meta=None, mp_cfg=Non
                     'repository': meta['repository'],
                     'source': {
                         'type': 'archive',
-                        'url': f'{raw_base}/.antigravity-plugin/dist/insightpro.zip',
+                        'url': agy_archive_url,
                         'sha256': agy_zip_sha256,
                     },
                 }

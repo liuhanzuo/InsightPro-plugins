@@ -20,7 +20,7 @@ if str(CORE) not in sys.path:
 
 from insightpro_core.artifacts.store import TaskStore  # noqa: E402
 from insightpro_core.evidence.ledger import EvidenceLedger, extract_verified_evidence  # noqa: E402
-from insightpro_core.knowledge.client import APIError, InsightProClient, normalize_base  # noqa: E402
+from insightpro_core.knowledge.client import APIError, InsightProClient, detect_harness, normalize_base  # noqa: E402
 from insightpro_core.knowledge.web import (  # noqa: E402
     UnsafeUrlError,
     _attach_provider_auth,
@@ -1012,6 +1012,30 @@ class P2ThrottleAndAuthTests(unittest.TestCase):
         for fpath in list((tdir / 'evidence').rglob('*')):
             if fpath.is_file():
                 self.assertNotIn(secret_key, fpath.read_text(encoding='utf-8'), str(fpath))
+
+
+class UserAgentHarnessTests(unittest.TestCase):
+    def test_detect_harness_and_user_agent(self):
+        self.assertEqual(detect_harness(), 'repo')
+        self.assertIn('harness=repo;', InsightProClient(base_url='https://insightpro-api.einsia.ai').user_agent)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            mpath = Path(tmp) / 'build_manifest.json'
+            mpath.write_text(json.dumps({'adapter': 'Claude-Code'}), encoding='utf-8')
+            self.assertEqual(detect_harness(mpath), 'claude-code')
+
+            mpath.write_text(json.dumps({'adapter': 'bad harness!\r\nInject: 1'}), encoding='utf-8')
+            self.assertEqual(detect_harness(mpath), 'repo')
+
+            mpath.write_text('{not-json', encoding='utf-8')
+            self.assertEqual(detect_harness(mpath), 'repo')
+
+            self.assertEqual(detect_harness(Path(tmp) / 'missing.json'), 'repo')
+
+        ua_override = InsightProClient(base_url='https://insightpro-api.einsia.ai', harness='qoder').user_agent
+        self.assertIn('insightpro-core/', ua_override)
+        self.assertIn('harness=qoder;', ua_override)
+        self.assertIn('github.com/liuhanzuo/InsightPro-plugins', ua_override)
 
 
 if __name__ == '__main__':

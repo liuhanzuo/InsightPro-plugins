@@ -1,0 +1,181 @@
+name: Update Cumulative Download Chart
+
+on:
+  schedule:
+    - cron: '15 1 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  actions: read
+
+concurrency:
+  group: update-stats-branch
+  cancel-in-progress: false
+
+jobs:
+  update-stats:
+    if: github.event_name == 'schedule' || github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout default branch collector
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          path: repo
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            core/VERSION
+            scripts/collect_stats.py
+
+      - name: Prepare isolated stats branch
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+        run: |
+          ASKPASS_SCRIPT="$(mktemp)"
+          chmod 700 "$ASKPASS_SCRIPT"
+          printf '#!/bin/sh\ncase "$1" in\n  *Username*) printf "x-access-token\\n" ;;\n  *) printf "%%s\\n" "$GH_TOKEN" ;;\nesac\n' > "$ASKPASS_SCRIPT"
+          export GIT_ASKPASS="$ASKPASS_SCRIPT"
+          export GIT_TERMINAL_PROMPT=0
+          trap 'rm -f "$ASKPASS_SCRIPT"' EXIT
+
+          REPO_URL="https://github.com/${GITHUB_REPOSITORY}.git"
+          set +e
+          git ls-remote --exit-code --heads "$REPO_URL" refs/heads/stats >/dev/null 2>&1
+          PROBE_RC=$?
+          set -e
+
+          if [ "$PROBE_RC" -eq 0 ]; then
+            git clone --branch stats --single-branch "$REPO_URL" _stats
+            echo "REQUIRE_EXISTING=true" >> "$GITHUB_ENV"
+          elif [ "$PROBE_RC" -eq 2 ]; then
+            git clone --no-checkout "$REPO_URL" _stats
+            git -C _stats checkout --orphan stats
+            git -C _stats read-tree --empty
+            echo "REQUIRE_EXISTING=false" >> "$GITHUB_ENV"
+          else
+            echo "Error: failed to probe remote stats branch (exit code $PROBE_RC)" >&2
+            exit "$PROBE_RC"
+          fi
+
+          git -C _stats config user.name "github-actions[bot]"
+          git -C _stats config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+      - name: Restore previous unlisted real-downloads ledger
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+        run: |
+          mkdir -p _private_prev _private
+          echo "HAS_PRIVATE_PREV=false" >> "$GITHUB_ENV"
+          ART_ID="$(gh api --paginate --slurp "repos/${GITHUB_REPOSITORY}/actions/artifacts?name=real-plugin-downloads&per_page=100" \
+            --jq '[.[].artifacts[] | select(.expired == false)] | sort_by(.created_at) | last | .id // empty')"
+          if [ -z "${ART_ID}" ]; then
+            echo "No prior unexpired real-plugin-downloads artifact found; starting fresh ledger."
+            exit 0
+          fi
+          case "${ART_ID}" in
+            *[!0-9]*)
+              echo "Error: unexpected artifact id '${ART_ID}'" >&2
+              exit 1
+              ;;
+          esac
+          trap 'rm -f _private_prev.zip' EXIT
+          gh api "repos/${GITHUB_REPOSITORY}/actions/artifacts/${ART_ID}/zip" > _private_prev.zip
+          python3 - <<'PY'
+          from pathlib import Path
+          import stat
+          import sys
+          import zipfile
+
+          MAX_BYTES = 32 * 1024 * 1024
+          dest = Path('_private_prev').resolve()
+          try:
+              with zipfile.ZipFile('_private_prev.zip', 'r') as zf:
+                  matches = [
+                      info for info in zf.infolist()
+                      if info.filename == 'real-plugin-downloads.json'
+                      and not info.is_dir()
+                      and '\\' not in info.filename
+                      and not stat.S_ISLNK(info.external_attr >> 16)
+                  ]
+                  if len(matches) != 1:
+                      print(f'Error: expected exactly 1 real-plugin-downloads.json entry, found {len(matches)}', file=sys.stderr)
+                      sys.exit(1)
+                  entry = matches[0]
+                  if entry.file_size > MAX_BYTES:
+                      print(f'Error: artifact entry exceeds {MAX_BYTES} bytes limit', file=sys.stderr)
+                      sys.exit(1)
+                  target = (dest / 'real-plugin-downloads.json').resolve()
+                  if target.parent != dest:
+                      sys.exit(1)
+                  data = zf.read(entry)
+                  if len(data) > MAX_BYTES:
+                      sys.exit(1)
+                  target.write_bytes(data)
+          except zipfile.BadZipFile as exc:
+              print(f'Error: corrupt real-plugin-downloads artifact zip: {exc}', file=sys.stderr)
+              sys.exit(1)
+          PY
+          echo "HAS_PRIVATE_PREV=true" >> "$GITHUB_ENV"
+          echo "Restored prior unlisted ledger from artifact ${ART_ID}."
+
+      - name: Collect public chart stats and private real-download ledger
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          TRAFFIC_PAT: ${{ secrets.TRAFFIC_PAT }}
+          USAGE_STATS_URL: ${{ vars.USAGE_STATS_URL }}
+          USAGE_STATS_TOKEN: ${{ secrets.USAGE_STATS_TOKEN }}
+          NPM_PACKAGE: ${{ vars.NPM_PACKAGE }}
+        run: |
+          set -- \
+            --repo "${GITHUB_REPOSITORY}" \
+            --existing "_stats/data/stats.json" \
+            --out-dir "_stats" \
+            --private-out "_private" \
+            --public-clones-only \
+            --strict-traffic
+          if [ "${REQUIRE_EXISTING}" = "true" ]; then
+            set -- "$@" --require-existing
+          fi
+          if [ "${HAS_PRIVATE_PREV}" = "true" ]; then
+            set -- "$@" --private-existing "_private_prev/real-plugin-downloads.json"
+          fi
+          if [ -n "${USAGE_STATS_URL}" ]; then
+            set -- "$@" --usage-url="${USAGE_STATS_URL}"
+          fi
+          if [ -n "${NPM_PACKAGE}" ]; then
+            set -- "$@" --npm-package="${NPM_PACKAGE}"
+          fi
+          python3 repo/scripts/collect_stats.py "$@"
+
+      - name: Upload unlisted real-plugin-downloads artifact (not on stats branch)
+        uses: actions/upload-artifact@v4
+        with:
+          name: real-plugin-downloads
+          path: _private/
+          retention-days: 90
+          if-no-files-found: error
+
+      - name: Publish updated SVG charts and ledger to stats branch
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          ASKPASS_SCRIPT="$(mktemp)"
+          chmod 700 "$ASKPASS_SCRIPT"
+          printf '#!/bin/sh\ncase "$1" in\n  *Username*) printf "x-access-token\\n" ;;\n  *) printf "%%s\\n" "$GH_TOKEN" ;;\nesac\n' > "$ASKPASS_SCRIPT"
+          export GIT_ASKPASS="$ASKPASS_SCRIPT"
+          export GIT_TERMINAL_PROMPT=0
+          trap 'rm -f "$ASKPASS_SCRIPT"' EXIT
+
+          cd _stats
+          git add -f data charts badges
+          if git diff --cached --quiet; then
+            echo "No stats changes to publish."
+            exit 0
+          fi
+          git commit -m "chore(stats): update cumulative download chart"
+          git push origin HEAD:refs/heads/stats

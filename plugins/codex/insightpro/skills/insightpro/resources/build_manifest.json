@@ -3,7 +3,7 @@
   "schema_version": "1.0.0",
   "adapter": "codex",
   "adapter_version": "0.6.0",
-  "source_tree_sha256": "843a770bf5349bee685c46c56e7fe80878a122502c116273ad788d15b304cb19",
+  "source_tree_sha256": "1bfffe92cfa05211e4f9722b6447477c33339cee9378cd6f8147af724bc2d388",
   "files": {
     ".codex-plugin/plugin.json": "e20c20b6c4e94bdc041fff53cdebbeb13d0e6ac4f0be13af9d186582de3ab42a",
     "LICENSE": "065d8cdd099d0d069cceafcfbee435d9b9e67cf9e7e072e4dd7b66b1aa17386f",
@@ -39,7 +39,7 @@
     "skills/insightpro/scripts/insightpro_core/kb/tokenize.py": "62312549e9f231d38a27c8c9209e86147269e7a149d9bd8874336d62458c9980",
     "skills/insightpro/scripts/insightpro_core/knowledge/__init__.py": "48ebfa13e681f4f1407b4af13eab549eb7479a5fdc354ab5e17fd4602465b8e8",
     "skills/insightpro/scripts/insightpro_core/knowledge/backend.py": "3c8b046f77f84fabea4e1fb1c8402b42c28ad1145256c85296a3eeb2c7f73795",
-    "skills/insightpro/scripts/insightpro_core/knowledge/client.py": "578790c04254150f8f949b7bccc1309c99d6b339b1d059f9c72bbe849efc471d",
+    "skills/insightpro/scripts/insightpro_core/knowledge/client.py": "ab587c43608c6722b1a491e8241f53c1b99219f142d9b477517ee265a4c31d70",
     "skills/insightpro/scripts/insightpro_core/knowledge/web.py": "cc25d5b3e1f7be60239701ac837ef4f920aaf9ce96736ebaf56752a80ff2fbec",
     "skills/insightpro/scripts/insightpro_core/schema.py": "4b1b9775d860385316ac30d853c5ca90b2885f4c9d8ec87bc75fa3c6b023c355",
     "skills/insightpro/scripts/insightpro_core/utils.py": "ba842376cf22d9ed57553ad2f3b49e8aeeabcb105a697ae6dc4b06ed62d7876b",

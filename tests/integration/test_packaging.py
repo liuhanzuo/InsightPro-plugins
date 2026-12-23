@@ -129,13 +129,20 @@ class PackagingTests(unittest.TestCase):
 
         agy_zip = ROOT / '.antigravity-plugin' / 'dist' / 'insightpro.zip'
         self.assertTrue(agy_zip.is_file())
+        mp_cfg = json.loads((ROOT / 'scripts' / 'marketplace_config.json').read_text())
         agy_mp = json.loads((ROOT / '.antigravity-plugin' / 'marketplace.json').read_text())
         agy_entry = agy_mp['plugins'][0]
         self.assertEqual(agy_entry['name'], 'insightpro')
         self.assertEqual(agy_entry['version'], expected_version)
         self.assertEqual(agy_entry['source']['type'], 'archive')
-        self.assertTrue(agy_entry['source']['url'].startswith('https://'))
-        self.assertTrue(agy_entry['source']['url'].endswith('/.antigravity-plugin/dist/insightpro.zip'))
+        agy_src_mode = mp_cfg.get('agyArchiveSource', 'raw')
+        if agy_src_mode == 'release':
+            tag = mp_cfg.get('agyReleaseTag', f'v{expected_version}')
+            expected_url = f"https://github.com/liuhanzuo/InsightPro-plugins/releases/download/{tag}/insightpro.zip"
+        else:
+            git_ref = mp_cfg['gitRef']
+            expected_url = f"https://raw.githubusercontent.com/liuhanzuo/InsightPro-plugins/{git_ref}/.antigravity-plugin/dist/insightpro.zip"
+        self.assertEqual(agy_entry['source']['url'], expected_url)
         self.assertEqual(agy_entry['source']['sha256'], hashlib.sha256(agy_zip.read_bytes()).hexdigest())
 
         # DSH Format 1 plugin market index (.dsh/plugin-market-index.json)
@@ -150,6 +157,28 @@ class PackagingTests(unittest.TestCase):
         self.assertRegex(dsh_ver['source']['commit'], r'^[0-9a-f]{40}$')
         self.assertEqual(dsh_ver['source']['path'], 'plugins/dsh/insightpro')
         self.assertEqual(dsh_ver['engines']['dsh'], dsh_pkg['engines']['dsh'])
+
+    def test_packaged_bundles_report_exact_harness_user_agent(self):
+        for harness, pdir in HARNESSES.items():
+            scripts_dir = pdir / 'skills' / 'insightpro' / 'scripts'
+            proc = subprocess.run(
+                [
+                    sys.executable,
+                    '-c',
+                    (
+                        'import sys; sys.path.insert(0, sys.argv[1]); '
+                        'from insightpro_core.knowledge.client import InsightProClient; '
+                        'print(InsightProClient().user_agent)'
+                    ),
+                    str(scripts_dir),
+                ],
+                capture_output=True,
+                text=True,
+                timeout=20,
+            )
+            self.assertEqual(proc.returncode, 0, f'{harness}: {proc.stderr}')
+            ua = proc.stdout.strip()
+            self.assertIn(f'harness={harness};', ua, f'{harness}: unexpected UA {ua!r}')
 
 
 if __name__ == '__main__':

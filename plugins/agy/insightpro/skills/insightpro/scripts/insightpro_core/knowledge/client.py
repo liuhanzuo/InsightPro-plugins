@@ -3,6 +3,7 @@ from datetime import datetime, timezone
 from http.client import HTTPException
 import json
 import os
+from pathlib import Path
 import random
 import re
 import time
@@ -14,6 +15,27 @@ import uuid
 from .. import CORE_VERSION, PUBLIC_API
 
 ARXIV_ID_RE = re.compile(r'^(\d{4}\.\d{4,5})(v\d+)?$|^[a-z\-]+(\.[A-Z]{2})?/\d{7}(v\d+)?$')
+_HARNESS_RE = re.compile(r'^[a-z0-9][a-z0-9._-]{0,31}\Z')
+
+
+def detect_harness(manifest_path=None):
+    """Detect packaged host adapter name from build_manifest.json without network or PII."""
+    target = (
+        Path(manifest_path)
+        if manifest_path is not None
+        else Path(__file__).resolve().parents[3] / 'resources' / 'build_manifest.json'
+    )
+    try:
+        raw = json.loads(target.read_text(encoding='utf-8'))
+    except (OSError, ValueError, TypeError):
+        return 'repo'
+    if not isinstance(raw, dict):
+        return 'repo'
+    adapter = raw.get('adapter')
+    if not isinstance(adapter, str):
+        return 'repo'
+    norm = adapter.strip().lower()
+    return norm if _HARNESS_RE.match(norm) else 'repo'
 
 
 class APIError(RuntimeError):
@@ -93,7 +115,7 @@ class _ApiRedirectHandler(HTTPRedirectHandler):
 class InsightProClient:
     """Read-only InsightPro v1 HTTP client with retries, redirect/origin checks, and ledger recording."""
 
-    def __init__(self, base_url=None, lang='en', timeout=60, retries=3, ledger=None):
+    def __init__(self, base_url=None, lang='en', timeout=60, retries=3, ledger=None, harness=None):
         configured = base_url or os.environ.get('INSIGHTPRO_API_BASE_URL') or PUBLIC_API
         self.base = normalize_base(configured)
         parsed = urlsplit(self.base)
@@ -102,7 +124,15 @@ class InsightProClient:
         self.timeout = timeout
         self.retries = retries
         self.ledger = ledger
-        self.user_agent = f'insightpro-core/{CORE_VERSION} (+https://github.com/Einsia/InsightPro)'
+        if harness is not None:
+            cand = str(harness).strip().lower()
+            self.harness = cand if _HARNESS_RE.match(cand) else 'repo'
+        else:
+            self.harness = detect_harness()
+        self.user_agent = (
+            f'insightpro-core/{CORE_VERSION} '
+            f'(harness={self.harness}; +https://github.com/liuhanzuo/InsightPro-plugins)'
+        )
 
     def _build_url(self, path, params=None):
         if not path.startswith('/api/v1/') or '?' in path or '#' in path or '..' in path:
