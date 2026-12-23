@@ -247,7 +247,7 @@ class StatsCollectorTests(unittest.TestCase):
         self.assertEqual(badges['unique-cloners.json']['label'], 'unique cloners (14d)')
         self.assertEqual(badges['unique-cloners.json']['message'], '0')
         svg = collect_stats.render_cumulative_svg(doc, theme='light')
-        self.assertIn('plugin downloads in total', svg)
+        self.assertIn('repo clones in total', svg)
         self.assertIn('+10 today', svg)
         self.assertNotIn(f" v{doc['version']}", svg)
         self.assertIn('clones ', svg)
@@ -510,10 +510,10 @@ class StatsCollectorTests(unittest.TestCase):
 
                     dl_root = ET.fromstring(dl_svg)
                     if idx == 0:
-                        self.assertIn('plugin download in total', dl_svg)
-                        self.assertNotIn('plugin downloads in total', dl_svg)
+                        self.assertIn('repo clone in total', dl_svg)
+                        self.assertNotIn('repo clones in total', dl_svg)
                     else:
-                        self.assertIn('plugin downloads in total', dl_svg)
+                        self.assertIn('repo clones in total', dl_svg)
                     left_ticks = [
                         t.text for t in dl_root.findall('s:text', ns)
                         if float(t.get('x', '0')) == 55.0 and t.get('text-anchor') == 'end'
