@@ -939,7 +939,6 @@ def _render_cumulative_svg(
         f'  <text x="20" y="26" font-size="13">'
         f'<tspan font-weight="700" fill="{c["ink"]}">{_esc(repo)}</tspan>'
         f'<tspan font-size="12" fill="{c["muted"]}"> · {_esc(metric_label)}</tspan>'
-        f'<tspan font-size="11" fill="{c["muted"]}"> v{_esc(version)}</tspan>'
         f'{demo_span}</text>'
     )
     unit_span = (
@@ -1196,7 +1195,7 @@ def render_usage_svg(stats_doc, theme='light'):
             '    </style>',
             '  </defs>',
             f'  <rect x="0.5" y="0.5" width="{W - 1}" height="{H - 1}" rx="6" fill="{c["bg"]}" stroke="{c["border"]}"/>',
-            f'  <text x="20" y="26" font-size="13"><tspan font-weight="700" fill="{c["ink"]}">{_esc(repo)}</tspan><tspan font-size="12" fill="{c["muted"]}"> · cumulative api calls</tspan><tspan font-size="11" fill="{c["muted"]}"> v{_esc(version)}</tspan></text>',
+            f'  <text x="20" y="26" font-size="13"><tspan font-weight="700" fill="{c["ink"]}">{_esc(repo)}</tspan><tspan font-size="12" fill="{c["muted"]}"> · cumulative api calls</tspan></text>',
             f'  <text x="{W - 20}" y="26" text-anchor="end" font-size="11" fill="{c["muted"]}">[unconfigured]</text>',
             f'  <line x1="20" y1="38" x2="{W - 20}" y2="38" stroke="{c["border"]}" stroke-width="1"/>',
             f'  <rect x="20" y="46" width="{W - 40}" height="46" rx="4" fill="{c["panel"]}" stroke="{c["grid"]}"/>',

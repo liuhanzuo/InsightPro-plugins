@@ -1,6 +1,6 @@
 # InsightPro Native Plugins
 
-**Turn your coding agent into a grounded AI research partner — zero dependencies, native plugins for Antigravity, OpenAI Codex, Claude Code, DeepSeek Harness, and Qoder (`v0.6.0`).**
+**Turn your coding agent into a grounded AI research partner — zero dependencies, native plugins for Antigravity, OpenAI Codex, Claude Code, DeepSeek Harness, and Qoder.**
 
 ![GitHub Clones](https://img.shields.io/endpoint?url=https%3A%2F%2Fraw.githubusercontent.com%2Fliuhanzuo%2FInsightPro-plugins%2Fstats%2Fbadges%2Fclones.json&style=flat-square) ![Repo Views](https://img.shields.io/endpoint?url=https%3A%2F%2Fraw.githubusercontent.com%2Fliuhanzuo%2FInsightPro-plugins%2Fstats%2Fbadges%2Fviews.json&style=flat-square) ![License: MIT](https://img.shields.io/badge/license-MIT-1f2328?style=flat-square)
 
