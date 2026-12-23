@@ -2,6 +2,10 @@
 
 **Harness-agnostic Core · Harness-native Execution** (`v0.6.0`)
 
+![GitHub Clones](https://img.shields.io/endpoint?url=https%3A%2F%2Fraw.githubusercontent.com%2Fliuhanzuo%2FInsightPro-plugins%2Fstats%2Fbadges%2Fclones.json&style=flat-square)
+![Unique Cloners](https://img.shields.io/endpoint?url=https%3A%2F%2Fraw.githubusercontent.com%2Fliuhanzuo%2FInsightPro-plugins%2Fstats%2Fbadges%2Funique-cloners.json&style=flat-square)
+![Repo Views](https://img.shields.io/endpoint?url=https%3A%2F%2Fraw.githubusercontent.com%2Fliuhanzuo%2FInsightPro-plugins%2Fstats%2Fbadges%2Fviews.json&style=flat-square)
+
 `InsightPro-plugins` provides one shared scientific **Core** (Python 3.9+ standard library only, zero third-party dependencies, no nested agent orchestrators) packaged with thin host-native **Adapters** for:
 
 - **Antigravity (`agy`)** — `plugins/agy/insightpro`
@@ -29,7 +33,7 @@ agy plugin validate ./.antigravity-plugin/dist/insightpro.zip --strict --json
 agy plugin validate https://github.com/liuhanzuo/InsightPro-plugins/tree/main/plugins/agy/insightpro --strict --json
 ```
 
-**AGY marketplace catalog (`.antigravity-plugin/marketplace.json`)**: Lists `insightpro` (`source.type = "archive"`, pinned by SHA-256 to `.antigravity-plugin/dist/insightpro.zip`), and validates via:
+**AGY marketplace catalog (`.antigravity-plugin/marketplace.json`)**: Lists `insightpro` (`source.type = "archive"`, pinned by SHA-256 to `.antigravity-plugin/dist/insightpro.zip` and served from the matching GitHub Release `v0.6.0` asset), and validates via:
 
 ```bash
 agy plugin validate .antigravity-plugin/marketplace.json --strict --json
@@ -215,6 +219,25 @@ Running `insightpro_cli.py validate` evaluates three deterministic layers agains
 
 ---
 
+## Downloads & Usage
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/liuhanzuo/InsightPro-plugins/stats/charts/downloads-dark.svg" />
+  <img alt="InsightPro cumulative clones and downloads chart" src="https://raw.githubusercontent.com/liuhanzuo/InsightPro-plugins/stats/charts/downloads-light.svg" width="820" />
+</picture>
+
+<!-- Phase 2: uncomment once USAGE_STATS_URL is configured on the repository
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/liuhanzuo/InsightPro-plugins/stats/charts/usage-dark.svg" />
+  <img alt="InsightPro cumulative API calls chart" src="https://raw.githubusercontent.com/liuhanzuo/InsightPro-plugins/stats/charts/usage-light.svg" width="820" />
+</picture>
+-->
+
+- **Traffic archival**: [`.github/workflows/update-stats.yml`](https://github.com/liuhanzuo/InsightPro-plugins/blob/main/.github/workflows/update-stats.yml) snapshots GitHub's rolling 14-day clone/view window daily to an orphan `stats` branch. GitHub clone totals are repo-level and include CLI installs, `git fetch`/`pull`, and public scanners/mirrors.
+- **API usage (no client telemetry)**: Set `USAGE_STATS_URL` once `insightpro-api.einsia.ai` exposes server-side counts grouped by `User-Agent: insightpro-core/*`; local offline `--kb` queries never leave your machine and are excluded.
+
+---
+
 ## Repository Layout & Development
 
 ```text
@@ -233,7 +256,10 @@ plugins/
   qoder/insightpro/                # Qoder adapter (.qoder-plugin/plugin.json, hooks/) + synced Core skill
 scripts/
   build.py                         # Syncs core/ into plugins/ in-place & updates all marketplaces (--check, --pin-dsh-commit)
+  collect_stats.py                 # Aggregates GitHub traffic, releases, npm & optional API usage into stats-branch SVGs/badges
   marketplace_config.json          # Git ref & pinned DSH bundle commit/timestamp for marketplace indexes
+.github/
+  workflows/update-stats.yml       # Daily GitHub Actions job publishing charts, badges & ledger to orphan `stats` branch
 .agents/
   plugins.json                     # AGY workspace plugin discovery pointing at plugins/agy
   plugins/marketplace.json         # Codex marketplace catalog

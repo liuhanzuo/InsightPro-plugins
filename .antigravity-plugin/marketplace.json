@@ -22,8 +22,8 @@
       "repository": "https://github.com/liuhanzuo/InsightPro-plugins",
       "source": {
         "type": "archive",
-        "url": "https://raw.githubusercontent.com/liuhanzuo/InsightPro-plugins/main/.antigravity-plugin/dist/insightpro.zip",
-        "sha256": "19893aa5f6eed114b00bd6f81c7c4db4109fdce2830839bed71fff5d6b14f159"
+        "url": "https://github.com/liuhanzuo/InsightPro-plugins/releases/download/v0.6.0/insightpro.zip",
+        "sha256": "7986f57268b9fb1d74fe0cf9ccc833303301addd837c264a59d3193260a21d4b"
       }
     }
   ]
