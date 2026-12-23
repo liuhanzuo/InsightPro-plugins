@@ -1,0 +1,9 @@
+## Pi Adapter Notes
+
+- **Skill path & CLI**: Resolve `scripts/insightpro_cli.py` relative to the directory holding this `SKILL.md` (loaded automatically from the Pi package's `skills/` directory or explicitly via `/skill:insightpro`). Invoke with `python3 "<skill_dir>/scripts/insightpro_cli.py" ...` (Python 3.9+ stdlib only, zero third-party dependencies).
+- **Session continuity**: Answer Direct Lookup questions directly from verified CLI outputs without creating `.insightpro/tasks/` or Idea Cards. For structured ideation, run `task-status` first, track the active `task_id` and absolute `--task-dir` across turns, and pass `--harness pi --scope "..."` to `init-task`.
+- **Single-session default (`strict_single`) & delegation limits**:
+  - Pi core ships with 4 default active tools (`read`, `write`, `edit`, `bash`) and intentionally omits built-in sub-agents. Use `--mode strict_single --harness pi` as the native single-session default.
+  - Do **not** rely on custom `agents/*.md` definitions and **never** spawn nested CLI orchestrators (such as `pi -p`).
+  - `--mode native_research` together with `worker-brief --task-dir <abs_dir> --actor <worker_id> --role <role|custom> [--access shared-write|return-only]` may delegate only when the user has installed a community sub-agent extension (e.g., `pi-subagents`).
+- **Validation extension (`tool_result`)**: When installed as a Pi package, `extensions/insightpro.js` hooks Pi's `tool_result` lifecycle event for `write` and `edit` calls targeting `.insightpro/tasks/<task_id>/(ideas|blueprints|reviews)/*.json`, runs `hooks/validate_artifact.py` (fail-open, preserving any `structuredContent`), and appends an `[InsightPro Validation]` summary block to the tool result. Always finish structured ideation tasks with explicit `validate --task-dir <abs_dir> --require-web-crosscheck` and `export`.

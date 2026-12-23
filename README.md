@@ -1,6 +1,6 @@
 # InsightPro Native Plugins
 
-**Turn your coding agent into a grounded AI research partner — zero dependencies, native plugins for Antigravity, OpenAI Codex, Claude Code, OpenCode, DeepSeek Harness, Kimi Code, ZCode, and Qoder.**
+**Turn your coding agent into a grounded AI research partner — zero dependencies, native plugins for Antigravity, OpenAI Codex, Claude Code, OpenCode, DeepSeek Harness, Kimi Code, ZCode, Qoder, Pi, and Infinity.**
 
 ![GitHub Clones](https://img.shields.io/endpoint?url=https%3A%2F%2Fraw.githubusercontent.com%2Fliuhanzuo%2FInsightPro-plugins%2Fstats%2Fbadges%2Fclones.json&style=flat-square) ![Repo Views](https://img.shields.io/endpoint?url=https%3A%2F%2Fraw.githubusercontent.com%2Fliuhanzuo%2FInsightPro-plugins%2Fstats%2Fbadges%2Fviews.json&style=flat-square) ![License: MIT](https://img.shields.io/badge/license-MIT-1f2328?style=flat-square)
 
@@ -18,7 +18,7 @@
 
 > **Why InsightPro Plugins?**
 > - **105k+ distilled insights & open problems**, **256k+ source papers** across **856 AI domains** via [`insightpro-api.einsia.ai`](https://insightpro-api.einsia.ai) — no API key required.
-> - **One zero-dep Core** (Python 3.9+ stdlib only, no nested orchestrators) packaged natively for **Antigravity (`agy`)**, **OpenAI Codex (`codex`)**, **Claude Code (`claude-code`)**, **OpenCode (`opencode`)**, **DeepSeek Harness (`dsh`)**, **Kimi Code (`kimi-code`)**, **ZCode (`zcode`)**, and **Qoder (`qoder`)**, with actor-sharded evidence ledgers, 3-layer deterministic validation, and local `--kb` SQLite/FTS5 federation.
+> - **One zero-dep Core** (Python 3.9+ stdlib only, no nested orchestrators) packaged natively for **Antigravity (`agy`)**, **OpenAI Codex (`codex`)**, **Claude Code (`claude-code`)**, **OpenCode (`opencode`)**, **DeepSeek Harness (`dsh`)**, **Kimi Code (`kimi-code`)**, **ZCode (`zcode`)**, **Qoder (`qoder`)**, **Pi (`pi`)**, and **Infinity (`infinity`)**, with actor-sharded evidence ledgers, 3-layer deterministic validation, and local `--kb` SQLite/FTS5 federation.
 
 `InsightPro-plugins` provides one shared scientific **Core** packaged with thin host-native **Adapters** for:
 
@@ -30,6 +30,8 @@
 - **Kimi Code (`kimi-code`)** — `plugins/kimi-code/insightpro`
 - **ZCode (`zcode`)** — `plugins/zcode/insightpro`
 - **Qoder (`qoder`)** — `plugins/qoder/insightpro`
+- **Pi (`pi`)** — `plugins/pi/insightpro`
+- **Infinity Code (`infinity`)** — `plugins/infinity/insightpro`
 
 It connects your active coding/research session to the public read-only [InsightPro](https://lab.einsia.ai/insightpro) research library (`https://insightpro-api.einsia.ai`, no API key required) plus public scholarly indexes (arXiv, OpenAlex, Crossref, DataCite, Semantic Scholar), while maintaining an immutable actor-sharded evidence ledger and 3-layer validation.
 
@@ -37,7 +39,7 @@ It connects your active coding/research session to the public read-only [Insight
 
 ## Install & Quickstart
 
-Repository: `https://github.com/liuhanzuo/InsightPro-plugins` (default branch `main`, `v0.7.0`).
+Repository: `https://github.com/liuhanzuo/InsightPro-plugins` (default branch `main`, `v0.8.0`).
 
 ### Antigravity (`agy`)
 
@@ -50,7 +52,7 @@ agy plugin validate ./.antigravity-plugin/dist/insightpro.zip --strict --json
 agy plugin validate https://github.com/liuhanzuo/InsightPro-plugins/tree/main/plugins/agy/insightpro --strict --json
 ```
 
-**AGY marketplace catalog (`.antigravity-plugin/marketplace.json`)**: Lists `insightpro` (`source.type = "archive"`, pinned by SHA-256 to `.antigravity-plugin/dist/insightpro.zip` and served from the matching GitHub Release `v0.7.0` asset), and validates via:
+**AGY marketplace catalog (`.antigravity-plugin/marketplace.json`)**: Lists `insightpro` (`source.type = "archive"`, pinned by SHA-256 to `.antigravity-plugin/dist/insightpro.zip` and served from the matching GitHub Release `v0.8.0` asset), and validates via:
 
 ```bash
 agy plugin validate .antigravity-plugin/marketplace.json --strict --json
@@ -165,6 +167,37 @@ qodercli --plugin-dir ./plugins/qoder/insightpro
 
 Includes `SKILL.md`, `hooks/hooks.json` (`PostToolUse` artifact validation via `${QODER_PLUGIN_ROOT}`), and native Qoder subagent guidance (`general-purpose`, `Explore`, `Plan`, `--worktree`). Note that headless `qodercli -p` execution and custom BYOK model testing require signing in to Qoder (`qodercli login` or `QODER_PERSONAL_ACCESS_TOKEN`).
 
+### Pi (`pi`)
+
+Targets **Pi** (`@earendil-works/pi-coding-agent`) with a zero-dependency Pi package bundling `SKILL.md` (`/skill:insightpro`) and a pure ESM `tool_result` extension (`extensions/insightpro.js`) that validates written/edited task JSON artifacts fail-open without dropping `structuredContent`. Install directly from GitHub or locally:
+
+```bash
+pi install git:github.com/liuhanzuo/InsightPro-plugins
+# Or from a local checkout:
+pi install ./plugins/pi/insightpro
+pi list
+```
+
+Pi core intentionally ships with 4 tools (`read`, `write`, `edit`, `bash`) and no built-in sub-agent tool, so `strict_single` is the native default. Users who install a community sub-agent extension (such as `pi-subagents`) can also pass `worker-brief` prompts to it.
+
+### Infinity Code (`infinity`)
+
+Targets **Infinity Code** (`hydro-project/infinity`) via a zero-dependency Python 3.9+ stdlib stdio MCP server (`plugins/infinity/insightpro/mcp_server.py`, 22 tools including sandbox-safe `insightpro_read_task_artifact`) paired with `INFINITY.md` steering for `rap-steering-server`. Add the MCP entry from `plugins/infinity/insightpro/rap.example.json` to `~/.infinity/rap.json` (or project `.infinity/rap.json`):
+
+```json
+{
+  "tool_sets": [
+    {
+      "type": "mcp_server",
+      "name": "insightpro",
+      "command": ["python3", "/absolute/path/to/plugins/infinity/insightpro/mcp_server.py"]
+    }
+  ]
+}
+```
+
+Copy or link `plugins/infinity/insightpro/INFINITY.md` (and optionally `skills/insightpro/` under `.claude/skills/insightpro/`) into your project or `~/` so `rap-steering-server` exposes the workflow. Native multi-agent runs use Infinity's built-in `spawn_thread` (`fresh_context: true`), `report_to_parent`, `close_thread`, and `squash_sandbox`.
+
 ---
 
 ## Single-Agent vs. Native Multi-Agent Workflows
@@ -173,7 +206,7 @@ InsightPro adapts to how you invoke the host harness without taking over your se
 
 1. **Direct Lookup**: Domain discovery (`domains`), mechanism/problem inspection (`semantic`, `search`, `entry`), and paper lookup (`paper`, `papers`) answer directly from verified outputs—no Idea Card boilerplate or export is forced.
 2. **Single-Session / Strict Single Ideation**: Initialize a workspace with `init-task`, run 3-checkpoint API + public literature cross-checks (`web-search`, `web-citing`, `web-fetch`), save Idea Cards (`save-idea`), run 3-layer deterministic checks (`validate`), and export (`export`).
-3. **Harness-Native Multi-Agent**: Use AGY `/swarm` / `/teamwork` / `invoke_subagent` (including AGY Orchestrator `Plan → Execute` models), Codex `spawn_agent` (including `gpt-6.2-sol` / `ultra` multi-thread runs), Claude `Agent` / Agent Teams, OpenCode background `subagent` / `@general`, DSH `subagent` / `workflow` / Team mode, Kimi Code built-in `Agent` (`coder`, `explore`, `plan`), ZCode built-in `Agent` / `Task`, or Qoder built-in `Agent` (`general-purpose`, `Explore`, `Plan`) / `--worktree`. Coordinators build self-contained child prompts with `worker-brief`:
+3. **Harness-Native Multi-Agent**: Use AGY `/swarm` / `/teamwork` / `invoke_subagent` (including AGY Orchestrator `Plan → Execute` models), Codex `spawn_agent` (including `gpt-6.2-sol` / `ultra` multi-thread runs), Claude `Agent` / Agent Teams, OpenCode background `subagent` / `@general`, DSH `subagent` / `workflow` / Team mode, Kimi Code built-in `Agent` (`coder`, `explore`, `plan`), ZCode built-in `Agent` / `Task`, Qoder built-in `Agent` (`general-purpose`, `Explore`, `Plan`) / `--worktree`, or Infinity Code `spawn_thread` (`fresh_context: true`, `report_to_parent`, `close_thread`). Pi core omits built-in sub-agents and defaults to `strict_single` (community extensions like `pi-subagents` can consume `worker-brief` prompts). Coordinators build self-contained child prompts with `worker-brief`:
    - `--access shared-write`: Workers sharing writable storage log directly into isolated `evidence/shards/<actor>.jsonl` shards and locked `ideas/<id>/vNNN.json` versions.
    - `--access return-only`: Read-only or isolated-worktree workers run queries read-only and return structured JSON findings/drafts via native messaging for the parent coordinator to persist with `--actor` attribution and validate.
 
@@ -281,7 +314,7 @@ Running `insightpro_cli.py validate` evaluates three deterministic layers agains
 
 ```text
 core/
-  VERSION                          # Canonical Core & adapter version (0.7.0)
+  VERSION                          # Canonical Core & adapter version (0.8.0)
   metadata.json                    # Single source of truth for discovery metadata
   schemas/                         # Draft 2020-12 JSON Schemas (incl. kb_manifest, kb_paper_card, kb_synthesis_cluster)
   insightpro_core/                 # Python 3.9+ stdlib Core (backend, kb/*, client, web, ledger, store, schema, validator, cli, hooks)
@@ -296,6 +329,9 @@ plugins/
   kimi-code/insightpro/            # Kimi Code CLI adapter (kimi.plugin.json, hooks/) + synced Core skill
   zcode/insightpro/                # ZCode adapter (.zcode-plugin/plugin.json, hooks/hooks.json, EN/ZH README) + synced Core skill
   qoder/insightpro/                # Qoder adapter (.qoder-plugin/plugin.json, hooks/) + synced Core skill
+  pi/insightpro/                   # Pi package (`pi-plugin-insightpro`, pure ESM tool_result hook) + synced Core skill
+  infinity/insightpro/             # Infinity Code adapter (zero-dep stdio MCP server, INFINITY.md, plugin.json) + synced Core skill
+package.json                       # Root Pi package manifest (`private: true`) for direct git installs
 scripts/
   build.py                         # Syncs core/ into plugins/ in-place & updates all marketplaces (--check, --pin-dsh-commit)
   collect_stats.py                 # Aggregates GitHub traffic, releases, npm & optional API usage into stats-branch SVGs/badges
@@ -319,7 +355,7 @@ docs/
   E2E_TEST_REPORT.md               # Live single/multi-agent, AGY Orchestrator, and Codex Ultra E2E report
 tests/
   unit/                            # Fast isolated Core unit & contract tests
-  integration/                     # Hooks, build consistency, and 8-harness CLI / marketplace tests
+  integration/                     # Hooks, build consistency, and 10-harness CLI / MCP / marketplace tests
 ```
 
 Sync plugins and test locally:

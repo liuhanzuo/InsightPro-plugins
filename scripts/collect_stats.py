@@ -27,7 +27,7 @@ DATE_RE = re.compile(r'^\d{4}-\d{2}-\d{2}$')
 _XML_CTRL_RE = re.compile(r'[\x00-\x08\x0b\x0c\x0e-\x1f]')
 GITHUB_API = 'https://api.github.com'
 NPM_API = 'https://api.npmjs.org'
-SUPPORTED_HARNESSES = ('AGY', 'Claude Code', 'Codex', 'DSH', 'Kimi Code', 'OpenCode', 'Qoder', 'ZCode')
+SUPPORTED_HARNESSES = ('AGY', 'Claude Code', 'Codex', 'DSH', 'Infinity', 'Kimi Code', 'OpenCode', 'Pi', 'Qoder', 'ZCode')
 HARNESS_SUMMARY = ' · '.join(SUPPORTED_HARNESSES)
 
 _PATH_CATEGORY_RULES = (
@@ -35,14 +35,22 @@ _PATH_CATEGORY_RULES = (
     ('claude-code', ('/plugins/claude-code', '/.claude-plugin')),
     ('codex', ('/plugins/codex', '/.agents/plugins/marketplace.json')),
     ('dsh', ('/plugins/dsh', '/.dsh')),
+    ('infinity', ('/plugins/infinity', '/.infinity')),
     ('kimi-code', ('/plugins/kimi-code', '/.kimi-code', '/.kimi-plugin')),
     ('opencode', ('/plugins/opencode', '/.opencode')),
+    ('pi', ('/plugins/pi', '/.pi')),
     ('qoder', ('/plugins/qoder', '/.qoder-plugin')),
     ('zcode', ('/plugins/zcode', '/.zcode-plugin')),
     ('marketplace_manifests', ('/marketplace.json', '/plugin-market-index.json', '/.agents/plugins.json')),
     ('core', ('/core/',)),
 )
 _ROOT_REPO_PATH_RE = re.compile(r'^/[^/]+/[^/]+$')
+_ROOT_PI_PACKAGE_RE = re.compile(r'^/[^/]+/[^/]+/(?:blob|raw)/[^/]+/package\.json$')
+
+
+def _matches_path_segment(raw, needle):
+    norm = needle.rstrip('/')
+    return bool(norm) and (raw.endswith(norm) or f'{norm}/' in raw)
 
 
 def _classify_repo_path(path):
@@ -51,8 +59,10 @@ def _classify_repo_path(path):
     if not raw:
         return 'other'
     for category, needles in _PATH_CATEGORY_RULES:
-        if any(needle in raw for needle in needles):
+        if any(_matches_path_segment(raw, needle) for needle in needles):
             return category
+    if _ROOT_PI_PACKAGE_RE.match(raw):
+        return 'pi'
     if (
         _ROOT_REPO_PATH_RE.match(raw)
         or raw.endswith('/readme.md')

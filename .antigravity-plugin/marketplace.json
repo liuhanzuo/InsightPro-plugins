@@ -6,14 +6,14 @@
     "name": "liuhanzuo"
   },
   "metadata": {
-    "version": "0.7.0",
+    "version": "0.8.0",
     "description": "Research domains, insights, problems, papers, and validated ideation"
   },
   "plugins": [
     {
       "name": "insightpro",
       "displayName": "InsightPro",
-      "version": "0.7.0",
+      "version": "0.8.0",
       "description": "Research domains, insights, problems, papers, and validated ideation",
       "author": {
         "name": "liuhanzuo"
@@ -22,8 +22,8 @@
       "repository": "https://github.com/liuhanzuo/InsightPro-plugins",
       "source": {
         "type": "archive",
-        "url": "https://github.com/liuhanzuo/InsightPro-plugins/releases/download/v0.7.0/insightpro.zip",
-        "sha256": "b516d7e04f733ac9f646a76f62059f1a8100a2278173cde48681e5a8f509488a"
+        "url": "https://github.com/liuhanzuo/InsightPro-plugins/releases/download/v0.8.0/insightpro.zip",
+        "sha256": "f37c505d06ba54faebd47570f3a971b29b18568972535a3ea6541413bf3e49ad"
       }
     }
   ]

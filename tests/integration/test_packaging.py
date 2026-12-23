@@ -16,8 +16,10 @@ HARNESSES = {
     'codex': PLUGINS / 'codex' / 'insightpro',
     'claude-code': PLUGINS / 'claude-code' / 'insightpro',
     'dsh': PLUGINS / 'dsh' / 'insightpro',
+    'infinity': PLUGINS / 'infinity' / 'insightpro',
     'kimi-code': PLUGINS / 'kimi-code' / 'insightpro',
     'opencode': PLUGINS / 'opencode' / 'insightpro',
+    'pi': PLUGINS / 'pi' / 'insightpro',
     'qoder': PLUGINS / 'qoder' / 'insightpro',
     'zcode': PLUGINS / 'zcode' / 'insightpro',
 }
@@ -65,6 +67,21 @@ class PackagingTests(unittest.TestCase):
         zcode_manifest = json.loads((HARNESSES['zcode'] / '.zcode-plugin' / 'plugin.json').read_text())
         self.assertEqual(zcode_manifest['version'], expected_version)
         self.assertNotIn('hooks', zcode_manifest, 'zcode hooks/hooks.json is auto-discovered; omit duplicate manifest key')
+        pi_pkg = json.loads((HARNESSES['pi'] / 'package.json').read_text())
+        self.assertEqual(pi_pkg['version'], expected_version)
+        self.assertNotIn('dependencies', pi_pkg, 'pi plugin must stay zero-dependency')
+        self.assertIn('pi-package', pi_pkg.get('keywords', []))
+        for ext_rel in pi_pkg['pi']['extensions']:
+            self.assertTrue((HARNESSES['pi'] / ext_rel).is_file(), ext_rel)
+        for sk_rel in pi_pkg['pi']['skills']:
+            self.assertTrue((HARNESSES['pi'] / sk_rel / 'insightpro' / 'SKILL.md').is_file(), sk_rel)
+        inf_manifest = json.loads((HARNESSES['infinity'] / 'plugin.json').read_text())
+        self.assertEqual(inf_manifest['version'], expected_version)
+        inf_mcp = HARNESSES['infinity'] / inf_manifest['mcpServer']
+        self.assertTrue(inf_mcp.is_file(), 'infinity mcp_server.py missing')
+        self.assertTrue(os.access(inf_mcp, os.X_OK), 'infinity mcp_server.py must be +x')
+        self.assertTrue((HARNESSES['infinity'] / 'INFINITY.md').is_file())
+        self.assertTrue((HARNESSES['infinity'] / 'rap.example.json').is_file())
 
     def test_no_nested_clis_custom_agents_or_legacy_hosts(self):
         self.assertFalse((ROOT / 'integrations').exists(), 'redundant integrations/ must stay merged in plugins/')
@@ -195,6 +212,16 @@ class PackagingTests(unittest.TestCase):
         self.assertEqual(z_entry['source']['path'], 'plugins/zcode/insightpro')
         self.assertTrue((HARNESSES['zcode'] / 'README.md').is_file())
         self.assertTrue((HARNESSES['zcode'] / 'README_CN.md').is_file())
+
+        # Root Pi package manifest synced to plugins/pi/insightpro
+        root_pkg = json.loads((ROOT / 'package.json').read_text())
+        self.assertTrue(root_pkg.get('private'))
+        self.assertEqual(root_pkg['version'], expected_version)
+        self.assertIn('pi-package', root_pkg.get('keywords', []))
+        for ext_rel in root_pkg['pi']['extensions']:
+            self.assertTrue((ROOT / ext_rel).is_file(), ext_rel)
+        for sk_rel in root_pkg['pi']['skills']:
+            self.assertTrue((ROOT / sk_rel / 'insightpro' / 'SKILL.md').is_file(), sk_rel)
 
     def test_packaged_bundles_report_exact_harness_user_agent(self):
         for harness, pdir in HARNESSES.items():

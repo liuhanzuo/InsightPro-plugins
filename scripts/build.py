@@ -37,8 +37,10 @@ TARGETS = {
     'codex': PLUGINS / 'codex' / 'insightpro',
     'claude-code': PLUGINS / 'claude-code' / 'insightpro',
     'dsh': PLUGINS / 'dsh' / 'insightpro',
+    'infinity': PLUGINS / 'infinity' / 'insightpro',
     'kimi-code': PLUGINS / 'kimi-code' / 'insightpro',
     'opencode': PLUGINS / 'opencode' / 'insightpro',
+    'pi': PLUGINS / 'pi' / 'insightpro',
     'qoder': PLUGINS / 'qoder' / 'insightpro',
     'zcode': PLUGINS / 'zcode' / 'insightpro',
 }
@@ -53,6 +55,7 @@ MARKETPLACE_PATHS = (
     '.antigravity-plugin/marketplace.json',
     '.antigravity-plugin/dist/insightpro.zip',
     '.dsh/plugin-market-index.json',
+    'package.json',
 )
 
 COMMIT_SHA_RE = re.compile(r'^[0-9a-f]{40}$')
@@ -342,6 +345,21 @@ def sync_target(harness, dst_dir, meta):
         )
         for py in (dst_dir / 'hooks').glob('*.py'):
             py.chmod(0o755)
+
+    elif harness == 'pi':
+        def _upd_pi(d):
+            d['description'] = f'Pi package: {meta["shortDescription"]}'
+            d['keywords'] = ['pi-package', *[k for k in meta.get('keywords', []) if k != 'pi-package']]
+
+        stamp_manifest(dst_dir / 'package.json', meta, extra_updates=_upd_pi)
+        for py in (dst_dir / 'hooks').glob('*.py'):
+            py.chmod(0o755)
+
+    elif harness == 'infinity':
+        stamp_manifest(dst_dir / 'plugin.json', meta)
+        mcp_script = dst_dir / 'mcp_server.py'
+        if mcp_script.is_file():
+            mcp_script.chmod(0o755)
 
     elif harness == 'zcode':
         def _upd_zcode(d):
@@ -655,6 +673,28 @@ def sync_marketplaces(root_dir=ROOT, plugins_root=PLUGINS, meta=None, mp_cfg=Non
                     ],
                 },
             ],
+        },
+    )
+
+    # Root Pi package manifest so `pi install git:github.com/liuhanzuo/InsightPro-plugins` works out of the box.
+    write_json(
+        root_dir / 'package.json',
+        {
+            'name': 'insightpro-plugins',
+            'private': True,
+            'version': CORE_VERSION,
+            'description': f'Pi package: {meta["shortDescription"]}',
+            'license': meta['license'],
+            'homepage': meta['homepage'],
+            'repository': {
+                'type': 'git',
+                'url': f'git+{meta["repository"]}.git',
+            },
+            'keywords': ['pi-package', *[k for k in meta.get('keywords', []) if k != 'pi-package']],
+            'pi': {
+                'extensions': ['./plugins/pi/insightpro/extensions/insightpro.js'],
+                'skills': ['./plugins/pi/insightpro/skills'],
+            },
         },
     )
 
