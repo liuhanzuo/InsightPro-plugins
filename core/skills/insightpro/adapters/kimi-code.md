@@ -1,7 +1,7 @@
 
 ## Kimi Code Adapter Notes
 
-- **CLI path & permissions**: Execute `python3 "${KIMI_PLUGIN_ROOT}/skills/insightpro/scripts/insightpro_cli.py" ...` (or resolve `<skill_folder>/scripts/insightpro_cli.py` relative to the directory holding this `SKILL.md` if `${KIMI_PLUGIN_ROOT}` is unset) using the user's normal permission rules. Alongside `web-search`/`web-fetch`, you may log findings from host web tools via `register-evidence`.
+- **CLI path & permissions**: Resolve `<skill_folder>/scripts/insightpro_cli.py` relative to the directory holding this `SKILL.md` first (or use `${KIMI_PLUGIN_ROOT}/skills/insightpro/scripts/insightpro_cli.py` if exported — note that Kimi Code `2.11.0` injects `KIMI_PLUGIN_ROOT` into hook processes rather than `Bash` tool shells) and run `python3 "<cli_path>" ...` using the user's normal permission rules. Alongside `web-search`/`web-fetch`, you may log findings from host web tools via `register-evidence`.
 - **Session continuity**: Answer Direct Lookup queries immediately without creating tasks or Idea Cards. For structured ideation, inspect `task-status` first, retain the active `task_id` / absolute `--task-dir` across turns, and pass `--harness kimi-code --scope "..."` to `init-task`.
 - **Native Subagents (`Agent`)**:
   - Do **not** rely on custom plugin `agents/` definitions. Use Kimi Code's built-in subagents (`coder` for full-tool work, `explore` or `plan` for read-only inspection).

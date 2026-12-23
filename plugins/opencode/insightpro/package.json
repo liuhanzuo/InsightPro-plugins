@@ -1,6 +1,6 @@
 {
   "name": "opencode-plugin-insightpro",
-  "version": "0.7.0",
+  "version": "0.8.0",
   "description": "OpenCode v2 plugin: Research domains, insights, problems, papers, and validated ideation",
   "type": "module",
   "license": "MIT",

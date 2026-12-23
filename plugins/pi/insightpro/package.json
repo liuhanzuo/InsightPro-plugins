@@ -1,0 +1,40 @@
+{
+  "name": "pi-plugin-insightpro",
+  "version": "0.8.0",
+  "description": "Pi package: Research domains, insights, problems, papers, and validated ideation",
+  "type": "module",
+  "license": "MIT",
+  "author": {
+    "name": "liuhanzuo"
+  },
+  "homepage": "https://lab.einsia.ai/insightpro",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/liuhanzuo/InsightPro-plugins.git",
+    "directory": "plugins/pi/insightpro"
+  },
+  "keywords": [
+    "pi-package",
+    "research",
+    "literature",
+    "idea-generation",
+    "scientific-discovery",
+    "insights",
+    "papers"
+  ],
+  "pi": {
+    "extensions": [
+      "./extensions/insightpro.js"
+    ],
+    "skills": [
+      "./skills"
+    ]
+  },
+  "files": [
+    "extensions",
+    "hooks",
+    "skills",
+    "README.md",
+    "LICENSE"
+  ]
+}

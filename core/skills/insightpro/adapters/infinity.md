@@ -1,0 +1,19 @@
+## Infinity Code Adapter Notes
+
+- **Discovery & Transport**:
+  - **Steering (`rap-steering-server`)**: Discovers `INFINITY.md` (and `.claude/skills/insightpro/SKILL.md` when linked or copied into the project root or `~/`). Use `list_steering` and `load_steering` to read the InsightPro instructions into context.
+  - **Stdio MCP Server (`infinity-mcp-bridge`)**: Register `plugins/infinity/insightpro/mcp_server.py` as an `mcp_server` entry in `~/.infinity/rap.json` or project-local `.infinity/rap.json`. Because `infinity-mcp-bridge` proxies every stdio MCP server behind two RAP adapter tools, invoke InsightPro via `insightpro_list_tools` (to inspect exact schemas) and `insightpro_invoke_tool` (`{"tool_name": "insightpro_...", "arguments": {...}}`).
+  - **CLI fallback**: Bundled scripts remain runnable directly with `python3 "<plugin_dir>/skills/insightpro/scripts/insightpro_cli.py" ...` (Python 3.9+ stdlib only) when host shell permissions allow writing to the task directory.
+- **Session continuity & Direct Lookup**:
+  - Answer Direct Lookup questions directly using `insightpro_stats`, `insightpro_domains`, `insightpro_overview`, `insightpro_insights`, `insightpro_problems`, `insightpro_semantic`, `insightpro_search`, `insightpro_entry`, and `insightpro_paper` without calling `insightpro_init_task` or creating `.insightpro/tasks/`.
+  - For structured ideation, check `insightpro_task_status` first, retain the returned `task_id` and absolute `task_dir` across turns, and pass explicit `harness: "infinity"` (default of `insightpro_init_task`) and `scope`. In CLI form pass `--harness infinity --scope "..."`.
+  - Pass explicit absolute `task_dir` to MCP calls so reads and writes target the intended workspace regardless of the daemon's working directory or per-thread sandbox worktrees.
+- **Single-Agent (`strict_single`) & Harness-Native Multi-Agent (`native_research`)**:
+  - Do **not** spawn nested CLI processes (such as `infinity -H` or `infinity acp`) and do **not** define custom agent profiles.
+  - In `strict_single` mode, perform exploration, web cross-checks (`insightpro_web_search`, `insightpro_web_fetch`), idea persistence (`insightpro_save_idea`), validation (`insightpro_validate`), and export (`insightpro_export`) inside the root thread without spawning child threads.
+  - In `native_research` mode, use Infinity Code's native concurrent thread primitives:
+    1. Generate each worker's self-contained handoff prompt with `insightpro_worker_brief` (or `insightpro_cli.py worker-brief`) using `--access shared-write --task-dir <abs_dir> --actor <worker_id>` (or `--access return-only` if the worker should only return payloads to the parent). Because MCP tools execute in the daemon's MCP proxy process outside per-thread `sandbox-exec`/`bwrap` worktree write restrictions, shared-write workers can read uncommitted parent task artifacts safely via `insightpro_read_task_artifact` (`task_dir` + `relative_path`) and persist actor evidence shards, ideas, and reviews directly via `insightpro_*` MCP tools targeting the shared absolute `task_dir`.
+    2. Spawn independent child threads with `spawn_thread`, passing the exact current `child_of` thread stack, `fresh_context: true`, and the generated brief in `instructions` (noting what the parent will do concurrently).
+    3. Child threads report findings via `report_to_parent` and finish with `close_thread` (passing their own `thread_id` and optional `report_to_parent`). If workers edited repository files in separate git/jj sandboxes, integrate them with `squash_sandbox` (never bypass sandbox isolation).
+- **Explicit Validation & Deliverables**:
+  - Finish structured ideation and multi-agent runs with `insightpro_validate` (`require_web_crosscheck: true`; or `insightpro_cli.py validate --task-dir <abs_dir> --require-web-crosscheck`) and `insightpro_export` to generate `outputs/IDEAS.json`, `IDEA.md`, `SEARCH_LOG.md`, and `SUMMARY.md`.

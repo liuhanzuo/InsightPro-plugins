@@ -45,6 +45,11 @@ KIMI_BIN = shutil.which('kimi') or (
     if (ROOT / '.tmp' / 'cli-tools' / 'node_modules' / '.bin' / 'kimi').is_file()
     else None
 )
+PI_BIN = shutil.which('pi') or (
+    str(ROOT / '.tmp' / 'cli-tools-pi' / 'node_modules' / '.bin' / 'pi')
+    if (ROOT / '.tmp' / 'cli-tools-pi' / 'node_modules' / '.bin' / 'pi').is_file()
+    else None
+)
 
 
 class HarnessIntegrationTests(unittest.TestCase):
@@ -468,6 +473,142 @@ console.log(JSON.stringify({{ id: skill.id, name: skill.name, descLen: skill.des
                 env = dict(os.environ, KIMI_CODE_HOME=tmp, HOME=tmp)
                 r_doc = subprocess.run([KIMI_BIN, 'doctor'], capture_output=True, text=True, env=env, timeout=30)
                 self.assertEqual(r_doc.returncode, 0, r_doc.stderr + r_doc.stdout)
+
+    def test_infinity_mcp_server_protocol_and_artifact_security(self):
+        mcp_path = PLUGINS / 'infinity' / 'insightpro' / 'mcp_server.py'
+        self.assertTrue(mcp_path.is_file())
+        self.assertTrue(os.access(mcp_path, os.X_OK))
+
+        core_path = str(ROOT / 'core')
+        if core_path not in sys.path:
+            sys.path.insert(0, core_path)
+        from insightpro_core.artifacts.store import TaskStore
+
+        with tempfile.TemporaryDirectory() as tmp:
+            troot = Path(tmp)
+            store = TaskStore(troot / '.insightpro' / 'tasks')
+            tdir, _ = store.init_task(question='MCP artifact security test', mode='strict_single', harness='infinity')
+            (tdir / 'ideas' / 'idea-1').mkdir(parents=True)
+            (tdir / 'ideas' / 'idea-1' / 'v001.json').write_text(json.dumps({'title': 'Safe Idea'}), encoding='utf-8')
+            outside = troot / 'secret.txt'
+            outside.write_text('TOP_SECRET', encoding='utf-8')
+            (tdir / 'ideas' / 'leak.json').symlink_to(outside)
+            if hasattr(os, 'mkfifo'):
+                os.mkfifo(tdir / 'ideas' / 'pipe.json')
+
+            fake_tdir = troot / 'not-a-task'
+            fake_tdir.mkdir()
+            (fake_tdir / 'task.json').write_text('not-valid-schema', encoding='utf-8')
+            (fake_tdir / 'ideas').mkdir()
+            (fake_tdir / 'ideas' / 'notes.json').write_text('{"secret": 42}', encoding='utf-8')
+
+            requests = [
+                {'jsonrpc': '2.0', 'id': 1, 'method': 'initialize', 'params': {'protocolVersion': '2024-11-05'}},
+                {'jsonrpc': '2.0', 'method': 'notifications/initialized'},
+                {'jsonrpc': '2.0', 'id': 2, 'method': 'ping'},
+                {'jsonrpc': '2.0', 'id': 3, 'method': 'tools/list'},
+                {
+                    'jsonrpc': '2.0',
+                    'id': 4,
+                    'method': 'tools/call',
+                    'params': {
+                        'name': 'insightpro_read_task_artifact',
+                        'arguments': {'task_dir': str(tdir), 'relative_path': 'ideas/idea-1/v001.json'},
+                    },
+                },
+                {
+                    'jsonrpc': '2.0',
+                    'id': 5,
+                    'method': 'tools/call',
+                    'params': {
+                        'name': 'insightpro_read_task_artifact',
+                        'arguments': {'task_dir': str(tdir), 'relative_path': '../secret.txt'},
+                    },
+                },
+                {
+                    'jsonrpc': '2.0',
+                    'id': 6,
+                    'method': 'tools/call',
+                    'params': {
+                        'name': 'insightpro_read_task_artifact',
+                        'arguments': {'task_dir': str(tdir), 'relative_path': 'ideas/leak.json'},
+                    },
+                },
+                {
+                    'jsonrpc': '2.0',
+                    'id': 7,
+                    'method': 'tools/call',
+                    'params': {
+                        'name': 'insightpro_read_task_artifact',
+                        'arguments': {'task_dir': str(fake_tdir), 'relative_path': 'ideas/notes.json'},
+                    },
+                },
+                {
+                    'jsonrpc': '2.0',
+                    'id': 8,
+                    'method': 'tools/call',
+                    'params': {
+                        'name': 'insightpro_read_task_artifact',
+                        'arguments': {'task_dir': 'relative/task', 'relative_path': 'task.json'},
+                    },
+                },
+                {
+                    'jsonrpc': '2.0',
+                    'id': 9,
+                    'method': 'tools/call',
+                    'params': {'name': 'insightpro_nonexistent', 'arguments': {}},
+                },
+            ]
+            if hasattr(os, 'mkfifo'):
+                requests.append(
+                    {
+                        'jsonrpc': '2.0',
+                        'id': 10,
+                        'method': 'tools/call',
+                        'params': {
+                            'name': 'insightpro_read_task_artifact',
+                            'arguments': {'task_dir': str(tdir), 'relative_path': 'ideas/pipe.json'},
+                        },
+                    }
+                )
+            stdin_data = '\n'.join(json.dumps(r) for r in requests) + '\n'
+            proc = subprocess.run(
+                [sys.executable, str(mcp_path)],
+                input=stdin_data,
+                capture_output=True,
+                text=True,
+                timeout=30,
+            )
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+            self.assertEqual(proc.stderr, '')
+            replies = {r['id']: r for r in (json.loads(line) for line in proc.stdout.splitlines() if line.strip())}
+            expected_ids = [1, 2, 3, 4, 5, 6, 7, 8, 9] + ([10] if hasattr(os, 'mkfifo') else [])
+            self.assertEqual(sorted(replies.keys()), expected_ids)
+            expected_ver = (ROOT / 'core' / 'VERSION').read_text(encoding='utf-8').strip()
+            self.assertEqual(replies[1]['result']['protocolVersion'], '2024-11-05')
+            self.assertEqual(replies[1]['result']['serverInfo']['version'], expected_ver)
+            self.assertEqual(replies[2]['result'], {})
+            tool_names = [t['name'] for t in replies[3]['result']['tools']]
+            self.assertIn('insightpro_stats', tool_names)
+            self.assertIn('insightpro_read_task_artifact', tool_names)
+            self.assertFalse(replies[4]['result']['isError'])
+            self.assertIn('Safe Idea', replies[4]['result']['content'][0]['text'])
+            for err_id in (5, 6, 7, 8, 9):
+                self.assertEqual(replies[err_id]['error']['code'], -32602, f'id={err_id}: {replies[err_id]}')
+            if hasattr(os, 'mkfifo'):
+                self.assertTrue(replies[10]['result']['isError'])
+                self.assertIn('regular file', replies[10]['result']['content'][0]['text'])
+
+    @unittest.skipUnless(PI_BIN, 'pi CLI not installed')
+    def test_pi_package_install_local_and_root(self):
+        for target in (PLUGINS / 'pi' / 'insightpro', ROOT):
+            with tempfile.TemporaryDirectory() as tmp:
+                env = dict(os.environ, PI_CODING_AGENT_DIR=tmp, PI_OFFLINE='1')
+                r_inst = subprocess.run([PI_BIN, 'install', str(target)], capture_output=True, text=True, env=env, timeout=30)
+                self.assertEqual(r_inst.returncode, 0, r_inst.stderr + r_inst.stdout)
+                r_list = subprocess.run([PI_BIN, 'list'], capture_output=True, text=True, env=env, timeout=30)
+                self.assertEqual(r_list.returncode, 0, r_list.stderr + r_list.stdout)
+                self.assertIn(str(target), r_list.stdout)
 
 if __name__ == '__main__':
     unittest.main()

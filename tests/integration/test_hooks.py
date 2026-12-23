@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Tests for AGY, Claude Code, Qoder, Kimi Code, ZCode, and OpenCode hook wrappers."""
+"""Tests for AGY, Claude Code, Qoder, Kimi Code, ZCode, OpenCode, and Pi hook wrappers."""
 import json
 import os
 from pathlib import Path
@@ -16,6 +16,7 @@ QODER_HOOK = ROOT / 'plugins' / 'qoder' / 'insightpro' / 'hooks' / 'validate_art
 KIMI_HOOK = ROOT / 'plugins' / 'kimi-code' / 'insightpro' / 'hooks' / 'validate_artifact.py'
 ZCODE_HOOK = ROOT / 'plugins' / 'zcode' / 'insightpro' / 'hooks' / 'validate_artifact.py'
 OPENCODE_HOOK = ROOT / 'plugins' / 'opencode' / 'insightpro' / 'hooks' / 'validate_artifact.py'
+PI_HOOK = ROOT / 'plugins' / 'pi' / 'insightpro' / 'hooks' / 'validate_artifact.py'
 WRAPPER_HOOKS = (CC_HOOK, QODER_HOOK, KIMI_HOOK, ZCODE_HOOK)
 NODE_BIN = shutil.which('node')
 sys.path.insert(0, str(ROOT / 'core'))
@@ -443,6 +444,76 @@ console.log(JSON.stringify({{ skillId: skill.id, hasPaths: skill.content.include
             self.assertEqual(out['rArr']['content'][-1]['type'], 'text')
             self.assertIn('[InsightPro Validation]', out['rEmpty']['content'])
             self.assertEqual(out['rNoop']['content'], 'same')
+
+    def test_pi_hook_and_extension_lib_contract(self):
+        other = self.root / 'notes.md'
+        other.write_text('# note\n', encoding='utf-8')
+        bad_dir = self.tdir / 'ideas' / 'idea-pi-hooks'
+        bad_dir.mkdir(parents=True)
+        bad_path = bad_dir / 'latest.json'
+        bad_path.write_text(json.dumps({'title': 'Incomplete'}), encoding='utf-8')
+        rel_bad = str(bad_path.resolve().relative_to(self.root.resolve()))
+
+        # Direct Pi hook wrapper test + traversal / NUL / symlink guards
+        r_pi = self._run_hook(PI_HOOK, {'cwd': str(self.root), 'path': rel_bad}, self.root)
+        self.assertEqual(r_pi.returncode, 0, r_pi.stderr)
+        pi_out = json.loads(r_pi.stdout)
+        self.assertFalse(pi_out['ok'])
+        self.assertIn('FAILED', pi_out['summary'])
+        hook_latest = json.loads((self.tdir / 'validation' / 'hook-latest.json').read_text(encoding='utf-8'))
+        self.assertFalse(hook_latest['ok'])
+
+        decoy = self.root / 'decoy-pi'
+        decoy.mkdir()
+        (decoy / 'ideas').symlink_to(self.tdir / 'ideas')
+        traversal_path = f'{decoy}/ideas/../{bad_path.resolve().relative_to(self.tdir.resolve())}'
+        for bad_input in (
+            str(decoy / 'ideas' / 'idea-pi-hooks' / 'latest.json'),
+            traversal_path,
+            str(bad_path) + '\x00evil',
+        ):
+            r_sym = self._run_hook(PI_HOOK, {'file_path': bad_input}, self.root)
+            self.assertEqual(r_sym.returncode, 0, r_sym.stderr)
+            self.assertEqual(json.loads(r_sym.stdout), {})
+
+        if NODE_BIN:
+            pi_root = ROOT / 'plugins' / 'pi' / 'insightpro'
+            lib_uri = (pi_root / 'extensions' / 'lib.js').as_uri()
+            ext_uri = (pi_root / 'extensions' / 'insightpro.js').as_uri()
+            script = f"""
+import * as lib from {json.dumps(lib_uri)};
+import initExt from {json.dumps(ext_uri)};
+const unrelated = lib.extractCandidatePaths('write', {{ path: 'src/app.py' }});
+const editCand = lib.extractCandidatePaths('edit', {{ file_path: {json.dumps(rel_bad)} }});
+const summary = await lib.runArtifactValidation({json.dumps(str(pi_root))}, {json.dumps(rel_bad)}, {{ cwd: {json.dumps(str(self.root))} }});
+const failOpen = await lib.runArtifactValidation({json.dumps(str(pi_root))}, {json.dumps(rel_bad)}, {{ cwd: {json.dumps(str(self.root))}, pythonBin: '/nonexistent/python' }});
+const ev = {{ content: [{{ type: 'text', text: 'wrote' }}], structuredContent: {{ ok: true }} }};
+const patched = lib.appendValidationToToolResult(ev, [summary]);
+const noop = lib.appendValidationToToolResult(ev, []);
+let handler = null;
+initExt({{ on(name, fn) {{ if (name === 'tool_result') handler = fn; }} }});
+const skippedErr = await handler({{ toolName: 'write', isError: true, input: {{ path: {json.dumps(rel_bad)} }}, content: [] }}, {{ cwd: {json.dumps(str(self.root))} }});
+const liveRes = await handler({{ toolName: 'write', isError: false, input: {{ path: {json.dumps(rel_bad)} }}, content: [{{ type: 'text', text: 'ok' }}], structuredContent: {{ kept: 1 }} }}, {{ cwd: {json.dumps(str(self.root))} }});
+console.log(JSON.stringify({{ unrelated, editCand, summary, failOpen, patched, noopIsUndefined: noop === undefined, skippedErrIsUndefined: skippedErr === undefined, liveRes }}));
+"""
+            proc_node = subprocess.run(
+                [NODE_BIN, '--input-type=module', '-e', script],
+                capture_output=True,
+                text=True,
+                timeout=30,
+            )
+            self.assertEqual(proc_node.returncode, 0, proc_node.stderr + proc_node.stdout)
+            out = json.loads(proc_node.stdout)
+            self.assertEqual(out['unrelated'], [])
+            self.assertEqual(out['editCand'], [rel_bad])
+            self.assertIn('FAILED', out['summary'])
+            self.assertIsNone(out['failOpen'])
+            self.assertEqual(out['patched']['structuredContent'], {'ok': True})
+            self.assertIn('[InsightPro Validation]', out['patched']['content'][-1]['text'])
+            self.assertTrue(out['noopIsUndefined'])
+            self.assertTrue(out['skippedErrIsUndefined'])
+            self.assertEqual(out['liveRes']['structuredContent'], {'kept': 1})
+            self.assertIn('[InsightPro Validation]', out['liveRes']['content'][-1]['text'])
 
 
 if __name__ == '__main__':

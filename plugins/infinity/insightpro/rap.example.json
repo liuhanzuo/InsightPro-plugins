@@ -1,0 +1,12 @@
+{
+  "tool_sets": [
+    {
+      "type": "mcp_server",
+      "name": "insightpro",
+      "command": [
+        "python3",
+        "/ABS/PATH/TO/plugins/infinity/insightpro/mcp_server.py"
+      ]
+    }
+  ]
+}
