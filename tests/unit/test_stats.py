@@ -249,6 +249,7 @@ class StatsCollectorTests(unittest.TestCase):
         svg = collect_stats.render_cumulative_svg(doc, theme='light')
         self.assertIn('plugin downloads in total', svg)
         self.assertIn('+10 today', svg)
+        self.assertNotIn(f" v{doc['version']}", svg)
         self.assertIn('clones ', svg)
         self.assertIn('views ', svg)
         self.assertIn('1 day', svg)
