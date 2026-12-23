@@ -50,6 +50,11 @@ PI_BIN = shutil.which('pi') or (
     if (ROOT / '.tmp' / 'cli-tools-pi' / 'node_modules' / '.bin' / 'pi').is_file()
     else None
 )
+CURSOR_AGENT_BIN = shutil.which('agent') or (
+    str(ROOT / '.tmp' / 'cli-tools-cursor' / '.local' / 'bin' / 'agent')
+    if (ROOT / '.tmp' / 'cli-tools-cursor' / '.local' / 'bin' / 'agent').is_file()
+    else None
+)
 
 
 class HarnessIntegrationTests(unittest.TestCase):
@@ -609,6 +614,48 @@ console.log(JSON.stringify({{ id: skill.id, name: skill.name, descLen: skill.des
                 r_list = subprocess.run([PI_BIN, 'list'], capture_output=True, text=True, env=env, timeout=30)
                 self.assertEqual(r_list.returncode, 0, r_list.stderr + r_list.stdout)
                 self.assertIn(str(target), r_list.stdout)
+
+    def test_cursor_strict_plugin_and_marketplace_contract(self):
+        import re
+
+        expected_version = (ROOT / 'core' / 'VERSION').read_text(encoding='utf-8').strip()
+        kebab_re = re.compile(r'^[a-z0-9]([a-z0-9.-]*[a-z0-9])?$')
+        semver_re = re.compile(
+            r'^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)'
+            r'(?:-((?:0|[1-9]\d*|\d*[a-zA-Z-][0-9a-zA-Z-]*)(?:\.(?:0|[1-9]\d*|\d*[a-zA-Z-][0-9a-zA-Z-]*))*))?$'
+        )
+        allowed_plugin_keys = {
+            'name', 'displayName', 'description', 'version', 'minClientVersions',
+            'author', 'publisher', 'homepage', 'repository', 'license', 'logo',
+            'keywords', 'category', 'tags', 'commands', 'agents', 'skills', 'rules',
+            'hooks', 'variables', 'mcpServers',
+        }
+        mp = json.loads((ROOT / '.cursor-plugin' / 'marketplace.json').read_text(encoding='utf-8'))
+        self.assertLessEqual(set(mp.keys()), {'name', 'owner', 'metadata', 'plugins'})
+        self.assertIn('name', mp)
+        self.assertEqual(set(mp['owner'].keys()), {'name'})
+        entry = mp['plugins'][0]
+        self.assertLessEqual(set(entry.keys()), {'name', 'source', 'description', 'minClientVersions'})
+        self.assertRegex(entry['name'], kebab_re)
+        plugin_dir = ROOT / entry['source']
+        pm = json.loads((plugin_dir / '.cursor-plugin' / 'plugin.json').read_text(encoding='utf-8'))
+        self.assertLessEqual(set(pm.keys()), allowed_plugin_keys)
+        self.assertEqual(pm['name'], entry['name'])
+        self.assertRegex(pm['version'], semver_re)
+        self.assertEqual(pm['version'], expected_version)
+        self.assertEqual(set(pm['author'].keys()), {'name'})
+        self.assertTrue((plugin_dir / 'skills' / 'insightpro' / 'SKILL.md').is_file())
+        rule_text = (plugin_dir / 'rules' / 'insightpro.mdc').read_text(encoding='utf-8')
+        self.assertTrue(rule_text.startswith('---\n'))
+        self.assertIn('alwaysApply: false', rule_text)
+        hooks_cfg = json.loads((plugin_dir / 'hooks' / 'hooks.json').read_text(encoding='utf-8'))
+        self.assertEqual(hooks_cfg['version'], 1)
+        self.assertIn('afterFileEdit', hooks_cfg['hooks'])
+        if CURSOR_AGENT_BIN:
+            with tempfile.TemporaryDirectory() as tmp:
+                r_ver = subprocess.run([CURSOR_AGENT_BIN, '--version'], capture_output=True, text=True, env=dict(os.environ, HOME=tmp), timeout=30)
+                self.assertEqual(r_ver.returncode, 0, r_ver.stderr + r_ver.stdout)
+                self.assertTrue(r_ver.stdout.strip())
 
 if __name__ == '__main__':
     unittest.main()
