@@ -1,6 +1,6 @@
 # InsightPro Native Plugins
 
-**Turn your coding agent into a grounded AI research partner — zero dependencies, 5 native harnesses (`v0.6.0`).**
+**Turn your coding agent into a grounded AI research partner — zero dependencies, native plugins for Antigravity, OpenAI Codex, Claude Code, DeepSeek Harness, and Qoder (`v0.6.0`).**
 
 ![GitHub Clones](https://img.shields.io/endpoint?url=https%3A%2F%2Fraw.githubusercontent.com%2Fliuhanzuo%2FInsightPro-plugins%2Fstats%2Fbadges%2Fclones.json&style=flat-square) ![Unique Cloners](https://img.shields.io/endpoint?url=https%3A%2F%2Fraw.githubusercontent.com%2Fliuhanzuo%2FInsightPro-plugins%2Fstats%2Fbadges%2Funique-cloners.json&style=flat-square) ![Repo Views](https://img.shields.io/endpoint?url=https%3A%2F%2Fraw.githubusercontent.com%2Fliuhanzuo%2FInsightPro-plugins%2Fstats%2Fbadges%2Fviews.json&style=flat-square) ![License: MIT](https://img.shields.io/badge/license-MIT-1f2328?style=flat-square)
 
@@ -18,15 +18,7 @@
 
 > **Why InsightPro Plugins?**
 > - **105k+ distilled insights & open problems**, **256k+ source papers** across **856 AI domains** via [`insightpro-api.einsia.ai`](https://insightpro-api.einsia.ai) — no API key required.
-> - **One zero-dep Core** (Python 3.9+ stdlib only, no nested orchestrators) packaged natively for **5 harnesses**, with actor-sharded evidence ledgers, 3-layer deterministic validation, and local `--kb` SQLite/FTS5 federation.
-
-<details>
-<summary>Chart methodology (updated daily from GitHub Traffic API)</summary>
-
-- **Traffic archival**: [`.github/workflows/update-stats.yml`](https://github.com/liuhanzuo/InsightPro-plugins/blob/main/.github/workflows/update-stats.yml) snapshots GitHub's rolling 14-day clone/view window daily to an orphan `stats` branch. GitHub clone totals are repo-level and include CLI installs, `git fetch`/`pull`, and public scanners/mirrors.
-- **API usage (no client telemetry)**: Set `USAGE_STATS_URL` once `insightpro-api.einsia.ai` exposes server-side counts grouped by `User-Agent: insightpro-core/*`; local offline `--kb` queries never leave your machine and are excluded.
-
-</details>
+> - **One zero-dep Core** (Python 3.9+ stdlib only, no nested orchestrators) packaged natively for **Antigravity (`agy`)**, **OpenAI Codex (`codex`)**, **Claude Code (`claude-code`)**, **DeepSeek Harness (`dsh`)**, and **Qoder (`qoder`)**, with actor-sharded evidence ledgers, 3-layer deterministic validation, and local `--kb` SQLite/FTS5 federation.
 
 `InsightPro-plugins` provides one shared scientific **Core** packaged with thin host-native **Adapters** for:
 
