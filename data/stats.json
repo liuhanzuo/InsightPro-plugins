@@ -1,8 +1,8 @@
 {
   "schema_version": 2,
   "repo": "liuhanzuo/InsightPro-plugins",
-  "version": "0.6.0",
-  "updated_at": "2026-12-23T09:34:58Z",
+  "version": "0.7.0",
+  "updated_at": "2026-12-23T11:38:39Z",
   "is_demo": false,
   "traffic_available": true,
   "traffic_error": null,
