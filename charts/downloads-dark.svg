@@ -1,0 +1,82 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="820" height="320" viewBox="0 0 820 320" role="img" aria-label="liuhanzuo/InsightPro-plugins cumulative clones chart">
+  <defs>
+    <linearGradient id="cumGrad_dark" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#3fb950" stop-opacity="0.12"/>
+      <stop offset="100%" stop-color="#3fb950" stop-opacity="0.00"/>
+    </linearGradient>
+    <style>
+      text { font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace; font-variant-numeric: tabular-nums; }
+    </style>
+  </defs>
+  <rect x="0.5" y="0.5" width="819" height="319" rx="6" fill="#0d1117" stroke="#30363d"/>
+  <text x="20" y="26" font-size="13"><tspan font-weight="700" fill="#e6edf3">liuhanzuo/InsightPro-plugins</tspan><tspan font-size="12" fill="#8b949e"> · cumulative clones</tspan><tspan font-size="11" fill="#8b949e"> v0.6.0</tspan></text>
+  <text x="800" y="26" text-anchor="end"><tspan font-size="16" font-weight="700" fill="#e6edf3">1,194</tspan><tspan dx="8" font-size="12" font-weight="700" fill="#3fb950">+168</tspan></text>
+  <text x="20" y="45" font-size="10.5"><tspan fill="#8b949e">clones </tspan><tspan font-weight="600" fill="#e6edf3">1,194 (724u/14d)</tspan><tspan fill="#484f58"> · </tspan><tspan fill="#8b949e">views </tspan><tspan font-weight="600" fill="#e6edf3">372 (207u/14d)</tspan><tspan fill="#484f58"> · </tspan><tspan fill="#8b949e">15d utc</tspan></text>
+  <text x="800" y="45" text-anchor="end" font-size="10.5" fill="#8b949e">2026-12-07..2026-12-21</text>
+  <line x1="20" y1="56" x2="800" y2="56" stroke="#30363d" stroke-width="1"/>
+  <line x1="60" y1="260.00" x2="64" y2="260.00" stroke="#484f58" stroke-width="1"/>
+  <text x="55" y="263.50" text-anchor="end" font-size="10.5" fill="#8b949e">0</text>
+  <line x1="64" y1="213.50" x2="784" y2="213.50" stroke="#21262d" stroke-width="1" stroke-dasharray="2,4"/>
+  <line x1="60" y1="213.50" x2="64" y2="213.50" stroke="#484f58" stroke-width="1"/>
+  <text x="55" y="217.00" text-anchor="end" font-size="10.5" fill="#8b949e">500</text>
+  <line x1="64" y1="167.00" x2="784" y2="167.00" stroke="#21262d" stroke-width="1" stroke-dasharray="2,4"/>
+  <line x1="60" y1="167.00" x2="64" y2="167.00" stroke="#484f58" stroke-width="1"/>
+  <text x="55" y="170.50" text-anchor="end" font-size="10.5" fill="#8b949e">1,000</text>
+  <line x1="64" y1="120.50" x2="784" y2="120.50" stroke="#21262d" stroke-width="1" stroke-dasharray="2,4"/>
+  <line x1="60" y1="120.50" x2="64" y2="120.50" stroke="#484f58" stroke-width="1"/>
+  <text x="55" y="124.00" text-anchor="end" font-size="10.5" fill="#8b949e">1,500</text>
+  <line x1="64" y1="74.00" x2="784" y2="74.00" stroke="#21262d" stroke-width="1" stroke-dasharray="2,4"/>
+  <line x1="60" y1="74.00" x2="64" y2="74.00" stroke="#484f58" stroke-width="1"/>
+  <text x="55" y="77.50" text-anchor="end" font-size="10.5" fill="#8b949e">2,000</text>
+  <line x1="64" y1="74" x2="64" y2="260" stroke="#484f58" stroke-width="1"/>
+  <line x1="64" y1="260" x2="784" y2="260" stroke="#484f58" stroke-width="1"/>
+  <polygon points="76.00,258.14 125.71,254.88 175.43,253.86 225.14,251.91 274.86,251.35 324.57,248.65 374.29,245.40 424.00,244.00 473.71,242.14 523.43,236.94 573.14,213.87 622.86,186.81 672.57,174.35 722.29,164.58 772.00,148.96 772.00,260.00 76.00,260.00" fill="url(#cumGrad_dark)"/>
+  <polyline points="76.00,258.14 125.71,254.88 175.43,253.86 225.14,251.91 274.86,251.35 324.57,248.65 374.29,245.40 424.00,244.00 473.71,242.14 523.43,236.94 573.14,213.87 622.86,186.81 672.57,174.35 722.29,164.58 772.00,148.96" fill="none" stroke="#3fb950" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+  <circle cx="76.00" cy="258.14" r="2.3" fill="#3fb950"><title>2026-12-07: 20 cumulative (+20)</title></circle>
+  <circle cx="125.71" cy="254.88" r="2.3" fill="#3fb950"><title>2026-12-08: 55 cumulative (+35)</title></circle>
+  <circle cx="175.43" cy="253.86" r="2.3" fill="#3fb950"><title>2026-12-09: 66 cumulative (+11)</title></circle>
+  <circle cx="225.14" cy="251.91" r="2.3" fill="#3fb950"><title>2026-12-10: 87 cumulative (+21)</title></circle>
+  <circle cx="274.86" cy="251.35" r="2.3" fill="#3fb950"><title>2026-12-11: 93 cumulative (+6)</title></circle>
+  <circle cx="324.57" cy="248.65" r="2.3" fill="#3fb950"><title>2026-12-12: 122 cumulative (+29)</title></circle>
+  <circle cx="374.29" cy="245.40" r="2.3" fill="#3fb950"><title>2026-12-13: 157 cumulative (+35)</title></circle>
+  <circle cx="424.00" cy="244.00" r="2.3" fill="#3fb950"><title>2026-12-14: 172 cumulative (+15)</title></circle>
+  <circle cx="473.71" cy="242.14" r="2.3" fill="#3fb950"><title>2026-12-15: 192 cumulative (+20)</title></circle>
+  <circle cx="523.43" cy="236.94" r="2.3" fill="#3fb950"><title>2026-12-16: 248 cumulative (+56)</title></circle>
+  <circle cx="573.14" cy="213.87" r="2.3" fill="#3fb950"><title>2026-12-17: 496 cumulative (+248)</title></circle>
+  <circle cx="622.86" cy="186.81" r="2.3" fill="#3fb950"><title>2026-12-18: 787 cumulative (+291)</title></circle>
+  <circle cx="672.57" cy="174.35" r="2.3" fill="#3fb950"><title>2026-12-19: 921 cumulative (+134)</title></circle>
+  <circle cx="722.29" cy="164.58" r="2.3" fill="#3fb950"><title>2026-12-20: 1,026 cumulative (+105)</title></circle>
+  <circle cx="772.00" cy="148.96" r="3.8" fill="#0d1117" stroke="#3fb950" stroke-width="2"><title>2026-12-21: 1,194 cumulative (+168)</title></circle>
+  <text x="76.00" y="250.14" text-anchor="start" font-size="9.5" fill="#8b949e">20</text>
+  <text x="125.71" y="246.88" text-anchor="middle" font-size="9.5" fill="#8b949e">55</text>
+  <text x="175.43" y="245.86" text-anchor="middle" font-size="9.5" fill="#8b949e">66</text>
+  <text x="225.14" y="243.91" text-anchor="middle" font-size="9.5" fill="#8b949e">87</text>
+  <text x="274.86" y="243.35" text-anchor="middle" font-size="9.5" fill="#8b949e">93</text>
+  <text x="324.57" y="240.65" text-anchor="middle" font-size="9.5" fill="#8b949e">122</text>
+  <text x="374.29" y="237.40" text-anchor="middle" font-size="9.5" fill="#8b949e">157</text>
+  <text x="424.00" y="236.00" text-anchor="middle" font-size="9.5" fill="#8b949e">172</text>
+  <text x="473.71" y="234.14" text-anchor="middle" font-size="9.5" fill="#8b949e">192</text>
+  <text x="518.43" y="230.94" text-anchor="end" font-size="9.5" fill="#8b949e">248</text>
+  <text x="568.14" y="207.87" text-anchor="end" font-size="9.5" fill="#8b949e">496</text>
+  <text x="622.86" y="178.81" text-anchor="middle" font-size="9.5" fill="#8b949e">787</text>
+  <text x="672.57" y="166.35" text-anchor="middle" font-size="9.5" fill="#8b949e">921</text>
+  <text x="772.00" y="138.96" text-anchor="end" font-size="11" font-weight="700" fill="#3fb950">1,194</text>
+  <line x1="76.00" y1="260" x2="76.00" y2="264" stroke="#484f58" stroke-width="1"/>
+  <text x="76.00" y="278" text-anchor="start" font-size="10" fill="#8b949e">2026-12-07</text>
+  <line x1="175.43" y1="260" x2="175.43" y2="264" stroke="#484f58" stroke-width="1"/>
+  <text x="175.43" y="278" text-anchor="middle" font-size="10" fill="#8b949e">2026-12-09</text>
+  <line x1="274.86" y1="260" x2="274.86" y2="264" stroke="#484f58" stroke-width="1"/>
+  <text x="274.86" y="278" text-anchor="middle" font-size="10" fill="#8b949e">2026-12-11</text>
+  <line x1="374.29" y1="260" x2="374.29" y2="264" stroke="#484f58" stroke-width="1"/>
+  <text x="374.29" y="278" text-anchor="middle" font-size="10" fill="#8b949e">2026-12-13</text>
+  <line x1="473.71" y1="260" x2="473.71" y2="264" stroke="#484f58" stroke-width="1"/>
+  <text x="473.71" y="278" text-anchor="middle" font-size="10" fill="#8b949e">2026-12-15</text>
+  <line x1="573.14" y1="260" x2="573.14" y2="264" stroke="#484f58" stroke-width="1"/>
+  <text x="573.14" y="278" text-anchor="middle" font-size="10" fill="#8b949e">2026-12-17</text>
+  <line x1="672.57" y1="260" x2="672.57" y2="264" stroke="#484f58" stroke-width="1"/>
+  <text x="672.57" y="278" text-anchor="middle" font-size="10" fill="#8b949e">2026-12-19</text>
+  <line x1="772.00" y1="260" x2="772.00" y2="264" stroke="#484f58" stroke-width="1"/>
+  <text x="772.00" y="278" text-anchor="end" font-size="10" fill="#8b949e">2026-12-21</text>
+  <text x="20" y="304" font-size="9.5" fill="#8b949e">github traffic api · 14d window archived daily (repo-level incl. fetches &amp; scanners)</text>
+  <text x="800" y="304" text-anchor="end" font-size="9.5" fill="#8b949e">updated 2026-12-23 utc</text>
+</svg>
