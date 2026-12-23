@@ -1,0 +1,39 @@
+{
+  "name": "opencode-plugin-insightpro",
+  "version": "0.7.0",
+  "description": "OpenCode v2 plugin: Research domains, insights, problems, papers, and validated ideation",
+  "type": "module",
+  "license": "MIT",
+  "author": {
+    "name": "liuhanzuo"
+  },
+  "homepage": "https://lab.einsia.ai/insightpro",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/liuhanzuo/InsightPro-plugins.git",
+    "directory": "plugins/opencode/insightpro"
+  },
+  "keywords": [
+    "research",
+    "literature",
+    "idea-generation",
+    "scientific-discovery",
+    "insights",
+    "papers"
+  ],
+  "exports": {
+    ".": "./index.js",
+    "./server": "./index.js"
+  },
+  "files": [
+    "index.js",
+    "lib.js",
+    "hooks",
+    "skills",
+    "README.md",
+    "LICENSE"
+  ],
+  "peerDependencies": {
+    "@opencode/plugin": "^2.0.27 || ^0.0.0-dev"
+  }
+}

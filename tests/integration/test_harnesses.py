@@ -35,6 +35,16 @@ CLAUDE_BIN = shutil.which('claude')
 DSH_BIN = shutil.which('dsh')
 QODER_BIN = _resolve_qoder_cli()
 NODE_BIN = shutil.which('node')
+OPENCODE_BIN = shutil.which('opencode') or (
+    str(ROOT / '.tmp' / 'cli-tools' / 'node_modules' / '.bin' / 'opencode')
+    if (ROOT / '.tmp' / 'cli-tools' / 'node_modules' / '.bin' / 'opencode').is_file()
+    else None
+)
+KIMI_BIN = shutil.which('kimi') or (
+    str(ROOT / '.tmp' / 'cli-tools' / 'node_modules' / '.bin' / 'kimi')
+    if (ROOT / '.tmp' / 'cli-tools' / 'node_modules' / '.bin' / 'kimi').is_file()
+    else None
+)
 
 
 class HarnessIntegrationTests(unittest.TestCase):
@@ -329,6 +339,135 @@ console.log(JSON.stringify({{ format: parsed.format, name: plugin.name, version:
                 timeout=60,
             )
             self.assertEqual(r_rm_mp.returncode, 0, r_rm_mp.stderr + r_rm_mp.stdout)
+
+    @unittest.skipUnless(NODE_BIN, 'node not installed')
+    def test_opencode_plugin_lib_contract(self):
+        oc_root = PLUGINS / 'opencode' / 'insightpro'
+        pkg = json.loads((oc_root / 'package.json').read_text(encoding='utf-8'))
+        self.assertNotIn('dependencies', pkg)
+        self.assertIn('@opencode/plugin', pkg.get('peerDependencies', {}))
+        script = f"""
+import * as lib from {json.dumps((oc_root / 'lib.js').as_uri())};
+const skill = await lib.loadInsightProSkill({json.dumps(str(oc_root))});
+console.log(JSON.stringify({{ id: skill.id, name: skill.name, descLen: skill.description.length, hasCli: skill.content.includes('insightpro_cli.py') }}));
+"""
+        proc = subprocess.run(
+            [NODE_BIN, '--input-type=module', '-e', script],
+            capture_output=True,
+            text=True,
+            timeout=30,
+        )
+        self.assertEqual(proc.returncode, 0, proc.stderr + proc.stdout)
+        out = json.loads(proc.stdout)
+        self.assertEqual(out['id'], 'insightpro')
+        self.assertEqual(out['name'], 'insightpro')
+        self.assertGreater(out['descLen'], 20)
+        self.assertTrue(out['hasCli'])
+
+    @unittest.skipUnless(OPENCODE_BIN and os.environ.get('INSIGHTPRO_LIVE_NEW_CLIS') == '1', 'set INSIGHTPRO_LIVE_NEW_CLIS=1 for live OpenCode server test')
+    def test_opencode_live_server_registers_plugin_and_skill(self):
+        import socket
+        import time
+
+        with socket.socket() as s:
+            s.bind(('127.0.0.1', 0))
+            port = s.getsockname()[1]
+        with tempfile.TemporaryDirectory() as tmp:
+            t = Path(tmp)
+            for d in ('home', 'config/opencode', 'data', 'state', 'cache', 'ws'):
+                (t / d).mkdir(parents=True, exist_ok=True)
+            cfg = {'$schema': 'https://opencode.ai/config.json', 'plugins': [str(PLUGINS / 'opencode' / 'insightpro')]}
+            (t / 'config/opencode/opencode.jsonc').write_text(json.dumps(cfg), encoding='utf-8')
+            env = {
+                'PATH': os.environ['PATH'],
+                'HOME': str(t / 'home'),
+                'XDG_CONFIG_HOME': str(t / 'config'),
+                'XDG_DATA_HOME': str(t / 'data'),
+                'XDG_STATE_HOME': str(t / 'state'),
+                'XDG_CACHE_HOME': str(t / 'cache'),
+                'OPENCODE_PASSWORD': 'isolated-test-password',
+            }
+            proc = subprocess.Popen(
+                [OPENCODE_BIN, 'serve', '--hostname', '127.0.0.1', '--port', str(port)],
+                cwd=str(t / 'ws'),
+                env=env,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+            )
+            try:
+                base = f'http://127.0.0.1:{port}'
+                found_skill = False
+                for _ in range(25):
+                    r = subprocess.run(
+                        [OPENCODE_BIN, '--server', base, 'api', 'skill.list'],
+                        cwd=str(t / 'ws'), env=env, capture_output=True, text=True, timeout=10,
+                    )
+                    if r.returncode == 0:
+                        ids = [item.get('id') for item in json.loads(r.stdout).get('data', [])]
+                        if 'insightpro' in ids:
+                            found_skill = True
+                            break
+                    time.sleep(0.3)
+                self.assertTrue(found_skill, 'insightpro skill did not register on live OpenCode v2 server')
+            finally:
+                proc.terminate()
+                try:
+                    proc.wait(timeout=5)
+                except subprocess.TimeoutExpired:
+                    proc.kill()
+                    proc.wait()
+
+    def test_kimi_code_and_zcode_strict_contracts(self):
+        import re
+
+        expected_version = (ROOT / 'core' / 'VERSION').read_text(encoding='utf-8').strip()
+
+        # Kimi Code manifest contract matching MoonshotAI/kimi-code parseManifest
+        kimi_dir = PLUGINS / 'kimi-code' / 'insightpro'
+        km = json.loads((kimi_dir / 'kimi.plugin.json').read_text(encoding='utf-8'))
+        self.assertRegex(km['name'], r'^[A-Za-z0-9_-]+(\.[A-Za-z0-9_-]+)*(@[A-Za-z0-9_-]+)?$')
+        self.assertEqual(km['version'], expected_version)
+        self.assertTrue(km['skills'].startswith('./'))
+        self.assertTrue((kimi_dir / km['skills'][2:] / 'insightpro' / 'SKILL.md').is_file())
+        self.assertEqual(len(km['hooks']), 1)
+        self.assertEqual(set(km['hooks'][0].keys()), {'event', 'matcher', 'command', 'timeout'})
+        self.assertEqual(km['hooks'][0]['event'], 'PostToolUse')
+        self.assertTrue(1 <= km['hooks'][0]['timeout'] <= 600)
+
+        # ZCode contract mirroring zai-org/zcode-plugins/scripts/validate.py
+        kebab_re = re.compile(r'^[a-z0-9]+(-[a-z0-9]+)*$')
+        semver_re = re.compile(r'^\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$')
+        z_dir = PLUGINS / 'zcode' / 'insightpro'
+        zm = json.loads((ROOT / '.zcode-plugin' / 'marketplace.json').read_text(encoding='utf-8'))
+        z_entry = zm['plugins'][0]
+        z_manifest = json.loads((z_dir / '.zcode-plugin' / 'plugin.json').read_text(encoding='utf-8'))
+        self.assertRegex(z_entry['name'], kebab_re)
+        self.assertRegex(z_entry['version'], semver_re)
+        self.assertEqual(z_manifest['name'], z_entry['name'])
+        self.assertEqual(z_manifest['version'], z_entry['version'])
+        self.assertEqual(z_manifest['description_i18n'], z_entry['description_i18n'])
+        for loc in ('en', 'zh-CN'):
+            self.assertTrue(z_manifest['description_i18n'][loc].strip())
+        self.assertIn(z_entry['category'], {'游戏/3D', 'developer-tools', 'productivity', 'utilities', 'guides', 'finance', 'legal', 'template', 'other'})
+        self.assertNotIn('hooks', z_manifest)
+        self.assertTrue((z_dir / 'hooks' / 'hooks.json').is_file())
+        self.assertTrue((z_dir / 'README.md').is_file())
+        self.assertTrue((z_dir / 'README_CN.md').is_file())
+        file_count = 0
+        total_bytes = 0
+        for p in z_dir.rglob('*'):
+            self.assertFalse(p.is_symlink(), str(p))
+            if p.is_file():
+                file_count += 1
+                total_bytes += p.stat().st_size
+        self.assertLessEqual(file_count, 5000)
+        self.assertLessEqual(total_bytes, 256 * 1024 * 1024)
+
+        if KIMI_BIN:
+            with tempfile.TemporaryDirectory() as tmp:
+                env = dict(os.environ, KIMI_CODE_HOME=tmp, HOME=tmp)
+                r_doc = subprocess.run([KIMI_BIN, 'doctor'], capture_output=True, text=True, env=env, timeout=30)
+                self.assertEqual(r_doc.returncode, 0, r_doc.stderr + r_doc.stdout)
 
 if __name__ == '__main__':
     unittest.main()

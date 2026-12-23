@@ -1,0 +1,24 @@
+{
+  "name": "insightpro",
+  "version": "0.7.0",
+  "description": "Access the InsightPro AI research library (query live counts via `stats`) to find research domains, search distilled insights and open problems, inspect source papers, and run single-agent or harness-native multi-agent research ideation with evidence ledgers and three-layer validation.",
+  "description_i18n": {
+    "en": "Access the InsightPro AI research library (query live counts via `stats`) to find research domains, search distilled insights and open problems, inspect source papers, and run single-agent or harness-native multi-agent research ideation with evidence ledgers and three-layer validation.",
+    "zh-CN": "访问 InsightPro AI 科研知识库（通过 `stats` 查询实时统计），检索研究领域、提炼洞察、开放问题与源论文，并运行带不可变证据账本与三层确定性校验的单/多 Agent 科研构思工作流。"
+  },
+  "author": {
+    "name": "liuhanzuo"
+  },
+  "license": "MIT",
+  "homepage": "https://lab.einsia.ai/insightpro",
+  "repository": "https://github.com/liuhanzuo/InsightPro-plugins",
+  "keywords": [
+    "research",
+    "literature",
+    "idea-generation",
+    "scientific-discovery",
+    "insights",
+    "papers"
+  ],
+  "skills": "skills"
+}
