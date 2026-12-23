@@ -1,7 +1,7 @@
 {
   "gitRef": "main",
-  "dshCommit": "6440476d329cb5980b8fe1f1abd6adc89726eb31",
-  "dshPublishTimestamp": 1798018180,
+  "dshCommit": "741df5e63e0c8d05e5aee591c3d21a6ab7f38b08",
+  "dshPublishTimestamp": 1798025838,
   "agyArchiveSource": "release",
   "agyReleaseTag": "v0.7.0"
 }
