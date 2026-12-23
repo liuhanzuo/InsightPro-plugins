@@ -37,12 +37,17 @@ TARGETS = {
     'codex': PLUGINS / 'codex' / 'insightpro',
     'claude-code': PLUGINS / 'claude-code' / 'insightpro',
     'dsh': PLUGINS / 'dsh' / 'insightpro',
+    'kimi-code': PLUGINS / 'kimi-code' / 'insightpro',
+    'opencode': PLUGINS / 'opencode' / 'insightpro',
     'qoder': PLUGINS / 'qoder' / 'insightpro',
+    'zcode': PLUGINS / 'zcode' / 'insightpro',
 }
 
 MARKETPLACE_PATHS = (
     '.claude-plugin/marketplace.json',
     '.qoder-plugin/marketplace.json',
+    '.kimi-code/marketplace.json',
+    '.zcode-plugin/marketplace.json',
     '.agents/plugins/marketplace.json',
     '.agents/plugins.json',
     '.antigravity-plugin/marketplace.json',
@@ -316,6 +321,37 @@ def sync_target(harness, dst_dir, meta):
         for py in (dst_dir / 'hooks').glob('*.py'):
             py.chmod(0o755)
 
+    elif harness == 'kimi-code':
+        def _upd_kimi(d):
+            if isinstance(d.get('interface'), dict):
+                d['interface']['displayName'] = meta['displayName']
+                d['interface']['shortDescription'] = meta['shortDescription']
+                d['interface']['longDescription'] = meta['longDescription']
+                d['interface']['developerName'] = meta['author']['name']
+                d['interface']['websiteURL'] = meta['homepage']
+
+        stamp_manifest(dst_dir / 'kimi.plugin.json', meta, extra_updates=_upd_kimi)
+        for py in (dst_dir / 'hooks').glob('*.py'):
+            py.chmod(0o755)
+
+    elif harness == 'opencode':
+        stamp_manifest(
+            dst_dir / 'package.json',
+            meta,
+            extra_updates=lambda d: d.update({'description': f'OpenCode v2 plugin: {meta["shortDescription"]}'}),
+        )
+        for py in (dst_dir / 'hooks').glob('*.py'):
+            py.chmod(0o755)
+
+    elif harness == 'zcode':
+        def _upd_zcode(d):
+            if isinstance(d.get('description_i18n'), dict):
+                d['description_i18n']['en'] = meta['description']
+
+        stamp_manifest(dst_dir / '.zcode-plugin' / 'plugin.json', meta, extra_updates=_upd_zcode)
+        for py in (dst_dir / 'hooks').glob('*.py'):
+            py.chmod(0o755)
+
     elif harness == 'dsh':
         stamp_manifest(
             dst_dir / 'package.json',
@@ -423,6 +459,59 @@ def sync_marketplaces(root_dir=ROOT, plugins_root=PLUGINS, meta=None, mp_cfg=Non
                     'source': './plugins/qoder/insightpro',
                     'version': CORE_VERSION,
                     'description': meta['shortDescription'],
+                }
+            ],
+        },
+    )
+
+    kimi_owner, kimi_repo = _github_owner_repo(meta['repository'])
+    kimi_mp = root_dir / '.kimi-code' / 'marketplace.json'
+    write_json(
+        kimi_mp,
+        {
+            'version': '2',
+            'plugins': [
+                {
+                    'id': meta['name'],
+                    'displayName': meta['displayName'],
+                    'source': f'https://github.com/{kimi_owner}/{kimi_repo}/tree/{mp_cfg["gitRef"]}/plugins/kimi-code/insightpro',
+                }
+            ],
+        },
+    )
+
+    zcode_manifest = json.loads(
+        (plugins_root / 'zcode' / 'insightpro' / '.zcode-plugin' / 'plugin.json').read_text(encoding='utf-8')
+    )
+    zcode_i18n = zcode_manifest.get('description_i18n')
+    if not isinstance(zcode_i18n, dict) or not zcode_i18n.get('en') or not zcode_i18n.get('zh-CN'):
+        raise ValueError('plugins/zcode/insightpro/.zcode-plugin/plugin.json must define description_i18n.en and zh-CN')
+    zcode_owner, zcode_repo = _github_owner_repo(meta['repository'])
+    zcode_mp = root_dir / '.zcode-plugin' / 'marketplace.json'
+    write_json(
+        zcode_mp,
+        {
+            'name': meta['name'],
+            'description': meta['shortDescription'],
+            'description_i18n': {
+                'en': meta['shortDescription'],
+                'zh-CN': 'InsightPro AI 科研知识库与三层校验构思插件市场。',
+            },
+            'owner': {'name': meta['author']['name']},
+            'plugins': [
+                {
+                    'name': meta['name'],
+                    'version': CORE_VERSION,
+                    'description': meta['description'],
+                    'description_i18n': dict(zcode_i18n),
+                    'author': dict(meta['author']),
+                    'category': 'productivity',
+                    'keywords': list(meta.get('keywords', [])),
+                    'source': {
+                        'source': 'github',
+                        'repo': f'{zcode_owner}/{zcode_repo}',
+                        'path': 'plugins/zcode/insightpro',
+                    },
                 }
             ],
         },

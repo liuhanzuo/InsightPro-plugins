@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
-"""Tests for AGY, Claude Code, and Qoder thin PostToolUse hook wrappers."""
+"""Tests for AGY, Claude Code, Qoder, Kimi Code, ZCode, and OpenCode hook wrappers."""
 import json
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -12,7 +13,11 @@ ROOT = Path(__file__).resolve().parents[2]
 AGY_HOOK = ROOT / 'plugins' / 'agy' / 'insightpro' / 'hooks' / 'validate_artifact.py'
 CC_HOOK = ROOT / 'plugins' / 'claude-code' / 'insightpro' / 'hooks' / 'validate_artifact.py'
 QODER_HOOK = ROOT / 'plugins' / 'qoder' / 'insightpro' / 'hooks' / 'validate_artifact.py'
-WRAPPER_HOOKS = (CC_HOOK, QODER_HOOK)
+KIMI_HOOK = ROOT / 'plugins' / 'kimi-code' / 'insightpro' / 'hooks' / 'validate_artifact.py'
+ZCODE_HOOK = ROOT / 'plugins' / 'zcode' / 'insightpro' / 'hooks' / 'validate_artifact.py'
+OPENCODE_HOOK = ROOT / 'plugins' / 'opencode' / 'insightpro' / 'hooks' / 'validate_artifact.py'
+WRAPPER_HOOKS = (CC_HOOK, QODER_HOOK, KIMI_HOOK, ZCODE_HOOK)
+NODE_BIN = shutil.which('node')
 sys.path.insert(0, str(ROOT / 'core'))
 
 from insightpro_core.artifacts.store import TaskStore  # noqa: E402
@@ -295,6 +300,149 @@ class HookWrapperTests(unittest.TestCase):
         self.assertEqual(json.loads(r_sym.stdout), {})
         hook_after = json.loads((self.tdir / 'validation' / 'hook-latest.json').read_text(encoding='utf-8'))
         self.assertTrue(hook_after['ok'])
+
+    def test_kimi_zcode_and_opencode_hooks_and_node_lib(self):
+        # Unrelated file ignored fast by OpenCode hook
+        other = self.root / 'notes.md'
+        other.write_text('# note\n', encoding='utf-8')
+        r_other = self._run_hook(OPENCODE_HOOK, {'file_path': str(other)}, self.root)
+        self.assertEqual(r_other.returncode, 0, r_other.stderr)
+        self.assertEqual(json.loads(r_other.stdout), {})
+
+        # Invalid idea inside authentic task workspace
+        bad_dir = self.tdir / 'ideas' / 'idea-new-hooks'
+        bad_dir.mkdir(parents=True)
+        bad_path = bad_dir / 'latest.json'
+        bad_path.write_text(json.dumps({'title': 'Incomplete'}), encoding='utf-8')
+        rel_bad = str(bad_path.resolve().relative_to(self.root.resolve()))
+
+        # 1. Literal Kimi Code kimi.plugin.json hook command (cwd = plugin root)
+        kimi_root = ROOT / 'plugins' / 'kimi-code' / 'insightpro'
+        kimi_manifest = json.loads((kimi_root / 'kimi.plugin.json').read_text(encoding='utf-8'))
+        kimi_cmd = kimi_manifest['hooks'][0]['command']
+        proc_kimi = subprocess.run(
+            kimi_cmd,
+            shell=True,
+            input=json.dumps({'cwd': str(self.root), 'tool_input': {'path': rel_bad}, 'tool_output': 'Wrote file.'}),
+            text=True,
+            capture_output=True,
+            cwd=str(kimi_root),
+            timeout=30,
+        )
+        self.assertEqual(proc_kimi.returncode, 0, proc_kimi.stderr)
+        kimi_out = json.loads(proc_kimi.stdout)
+        self.assertIn('FAILED', kimi_out.get('message', ''))
+        self.assertIn('FAILED', kimi_out.get('hookSpecificOutput', {}).get('updatedToolOutput', ''))
+
+        # Truncated Kimi tool_output (>= 2000 chars) must NOT overwrite tool output
+        proc_kimi_long = subprocess.run(
+            kimi_cmd,
+            shell=True,
+            input=json.dumps({'cwd': str(self.root), 'tool_input': {'path': rel_bad}, 'tool_output': 'x' * 2000}),
+            text=True,
+            capture_output=True,
+            cwd=str(kimi_root),
+            timeout=30,
+        )
+        self.assertEqual(proc_kimi_long.returncode, 0, proc_kimi_long.stderr)
+        kimi_long_out = json.loads(proc_kimi_long.stdout)
+        self.assertNotIn('updatedToolOutput', kimi_long_out.get('hookSpecificOutput', {}))
+
+        # 2. Literal ZCode hooks/hooks.json process executor (${ZCODE_PLUGIN_ROOT} substituted)
+        zcode_root = ROOT / 'plugins' / 'zcode' / 'insightpro'
+        zcode_hooks = json.loads((zcode_root / 'hooks' / 'hooks.json').read_text(encoding='utf-8'))
+        zh = zcode_hooks['hooks']['PostToolUse'][0]['hooks'][0]
+        self.assertEqual(zh['type'], 'process')
+        argv = [zh['command'], *[a.replace('${ZCODE_PLUGIN_ROOT}', str(zcode_root)) for a in zh['args']]]
+        proc_zcode = subprocess.run(
+            argv,
+            input=json.dumps({'cwd': str(self.root), 'tool_input': {'file_path': rel_bad}}),
+            text=True,
+            capture_output=True,
+            cwd=str(self.root),
+            timeout=30,
+        )
+        self.assertEqual(proc_zcode.returncode, 0, proc_zcode.stderr)
+        zcode_out = json.loads(proc_zcode.stdout)
+        self.assertIn('FAILED', zcode_out.get('hookSpecificOutput', {}).get('additionalContext', ''))
+
+        # 3. OpenCode hook script direct test (relative path + cwd)
+        r_oc = self._run_hook(OPENCODE_HOOK, {'cwd': str(self.root), 'path': rel_bad}, self.root)
+        self.assertEqual(r_oc.returncode, 0, r_oc.stderr)
+        oc_out = json.loads(r_oc.stdout)
+        self.assertFalse(oc_out['ok'])
+        self.assertIn('FAILED', oc_out['summary'])
+
+        # 4. Symlink escape, `<symlink>/..` traversal, and NUL-byte fail-open rejected by new hooks
+        decoy = self.root / 'decoy-new'
+        decoy.mkdir()
+        (decoy / 'ideas').symlink_to(self.tdir / 'ideas')
+        traversal_path = f'{decoy}/ideas/../{bad_path.resolve().relative_to(self.tdir.resolve())}'
+        for hook_script in (KIMI_HOOK, ZCODE_HOOK, OPENCODE_HOOK):
+            for bad_input in (
+                str(decoy / 'ideas' / 'idea-new-hooks' / 'latest.json'),
+                traversal_path,
+                str(bad_path) + '\x00evil',
+            ):
+                payload = (
+                    {'file_path': bad_input}
+                    if hook_script == OPENCODE_HOOK
+                    else {'tool_input': {'file_path': bad_input}}
+                )
+                r_sym = self._run_hook(hook_script, payload, self.root)
+                self.assertEqual(r_sym.returncode, 0, r_sym.stderr)
+                self.assertEqual(json.loads(r_sym.stdout), {})
+
+        # 5. OpenCode zero-dep ESM lib.js contract (if Node is available)
+        if NODE_BIN:
+            oc_root = ROOT / 'plugins' / 'opencode' / 'insightpro'
+            lib_uri = (oc_root / 'lib.js').as_uri()
+            script = f"""
+import * as lib from {json.dumps(lib_uri)};
+const skill = await lib.loadInsightProSkill({json.dumps(str(oc_root))});
+const unrelated = lib.extractCandidatePaths('write', {{ path: 'src/app.py' }});
+const nonTaskIdeas = lib.extractCandidatePaths('write', {{ path: 'src/ideas/demo.json' }});
+const writeCand = lib.extractCandidatePaths('write', {{ path: 123, file_path: {json.dumps(rel_bad)} }});
+const patchText = [
+  '*** Begin Patch',
+  '*** Add File: ' + {json.dumps(rel_bad)},
+  '*** Update File: ' + {json.dumps(rel_bad)},
+  '*** Update File: README.md',
+  '*** End Patch',
+].join('\\n');
+const patchCand = lib.extractCandidatePaths('patch', {{ patchText }});
+const summary = await lib.runArtifactValidation({json.dumps(str(oc_root))}, {json.dumps(rel_bad)}, {{ cwd: {json.dumps(str(self.root))} }});
+const unrelatedSummary = await lib.runArtifactValidation({json.dumps(str(oc_root))}, {json.dumps(str(other))}, {{ cwd: {json.dumps(str(self.root))} }});
+const failOpen = await lib.runArtifactValidation({json.dumps(str(oc_root))}, {json.dumps(rel_bad)}, {{ cwd: {json.dumps(str(self.root))}, pythonBin: '/nonexistent/python' }});
+const rStr = lib.appendValidationToResult({{ content: 'Wrote file.' }}, [summary]);
+const rPrim = lib.appendValidationToResult('plain', [summary]);
+const rArr = lib.appendValidationToResult({{ content: [{{ type: 'text', text: 'ok' }}] }}, [summary]);
+const rEmpty = lib.appendValidationToResult({{ output: 'ok' }}, [summary]);
+const rNoop = lib.appendValidationToResult({{ content: 'same' }}, []);
+console.log(JSON.stringify({{ skillId: skill.id, hasPaths: skill.content.includes('Resolved OpenCode Runtime Paths'), unrelated, nonTaskIdeas, writeCand, patchCand, summary, unrelatedSummary, failOpen, rStr, rPrim, rArr, rEmpty, rNoop }}));
+"""
+            proc_node = subprocess.run(
+                [NODE_BIN, '--input-type=module', '-e', script],
+                capture_output=True,
+                text=True,
+                timeout=30,
+            )
+            self.assertEqual(proc_node.returncode, 0, proc_node.stderr + proc_node.stdout)
+            out = json.loads(proc_node.stdout)
+            self.assertEqual(out['skillId'], 'insightpro')
+            self.assertTrue(out['hasPaths'])
+            self.assertEqual(out['unrelated'], [])
+            self.assertEqual(out['nonTaskIdeas'], [])
+            self.assertEqual(out['writeCand'], [rel_bad])
+            self.assertEqual(out['patchCand'], [rel_bad])
+            self.assertIn('FAILED', out['summary'])
+            self.assertIsNone(out['unrelatedSummary'])
+            self.assertIsNone(out['failOpen'])
+            self.assertIn('[InsightPro Validation]', out['rStr']['content'])
+            self.assertTrue(out['rPrim'].startswith('plain\n\n[InsightPro Validation]'))
+            self.assertEqual(out['rArr']['content'][-1]['type'], 'text')
+            self.assertIn('[InsightPro Validation]', out['rEmpty']['content'])
+            self.assertEqual(out['rNoop']['content'], 'same')
 
 
 if __name__ == '__main__':

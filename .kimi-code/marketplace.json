@@ -1,0 +1,10 @@
+{
+  "version": "2",
+  "plugins": [
+    {
+      "id": "insightpro",
+      "displayName": "InsightPro",
+      "source": "https://github.com/liuhanzuo/InsightPro-plugins/tree/main/plugins/kimi-code/insightpro"
+    }
+  ]
+}

@@ -27,7 +27,7 @@ DATE_RE = re.compile(r'^\d{4}-\d{2}-\d{2}$')
 _XML_CTRL_RE = re.compile(r'[\x00-\x08\x0b\x0c\x0e-\x1f]')
 GITHUB_API = 'https://api.github.com'
 NPM_API = 'https://api.npmjs.org'
-SUPPORTED_HARNESSES = ('AGY', 'Claude Code', 'Codex', 'DSH', 'Qoder')
+SUPPORTED_HARNESSES = ('AGY', 'Claude Code', 'Codex', 'DSH', 'Kimi Code', 'OpenCode', 'Qoder', 'ZCode')
 HARNESS_SUMMARY = ' · '.join(SUPPORTED_HARNESSES)
 
 _PATH_CATEGORY_RULES = (
@@ -35,7 +35,10 @@ _PATH_CATEGORY_RULES = (
     ('claude-code', ('/plugins/claude-code', '/.claude-plugin')),
     ('codex', ('/plugins/codex', '/.agents/plugins/marketplace.json')),
     ('dsh', ('/plugins/dsh', '/.dsh')),
+    ('kimi-code', ('/plugins/kimi-code', '/.kimi-code', '/.kimi-plugin')),
+    ('opencode', ('/plugins/opencode', '/.opencode')),
     ('qoder', ('/plugins/qoder', '/.qoder-plugin')),
+    ('zcode', ('/plugins/zcode', '/.zcode-plugin')),
     ('marketplace_manifests', ('/marketplace.json', '/plugin-market-index.json', '/.agents/plugins.json')),
     ('core', ('/core/',)),
 )
@@ -345,7 +348,7 @@ def _read_core_version():
         text = vpath.read_text(encoding='utf-8').strip()
         if text:
             return text
-    return '0.6.0'
+    return 'unknown'
 
 
 def atomic_write_text(path, text):
@@ -1751,7 +1754,7 @@ def render_private_report_markdown(private_doc):
         f"# Real Plugin Downloads (Unlisted) — {private_doc.get('repo', DEFAULT_REPO)}",
         '',
         "- **Visibility**: Actions Artifact — NOT published to `stats` branch or `README.md` (note: on public repos, GitHub Actions artifacts are readable by signed-in GitHub users, not anonymous visitors)",
-        f"- **Version**: `v{private_doc.get('version', '0.6.0')}`",
+        f"- **Version**: `v{private_doc.get('version') or _read_core_version()}`",
         f"- **Updated**: `{private_doc.get('updated_at', '')}`",
         '',
         '## Real Tracked Channels',

@@ -16,7 +16,10 @@ HARNESSES = {
     'codex': PLUGINS / 'codex' / 'insightpro',
     'claude-code': PLUGINS / 'claude-code' / 'insightpro',
     'dsh': PLUGINS / 'dsh' / 'insightpro',
+    'kimi-code': PLUGINS / 'kimi-code' / 'insightpro',
+    'opencode': PLUGINS / 'opencode' / 'insightpro',
     'qoder': PLUGINS / 'qoder' / 'insightpro',
+    'zcode': PLUGINS / 'zcode' / 'insightpro',
 }
 
 
@@ -52,6 +55,16 @@ class PackagingTests(unittest.TestCase):
             expected_version,
         )
         self.assertEqual(json.loads((HARNESSES['dsh'] / 'package.json').read_text())['version'], expected_version)
+        self.assertEqual(
+            json.loads((HARNESSES['kimi-code'] / 'kimi.plugin.json').read_text())['version'],
+            expected_version,
+        )
+        opencode_pkg = json.loads((HARNESSES['opencode'] / 'package.json').read_text())
+        self.assertEqual(opencode_pkg['version'], expected_version)
+        self.assertNotIn('dependencies', opencode_pkg, 'opencode plugin must stay zero-dependency')
+        zcode_manifest = json.loads((HARNESSES['zcode'] / '.zcode-plugin' / 'plugin.json').read_text())
+        self.assertEqual(zcode_manifest['version'], expected_version)
+        self.assertNotIn('hooks', zcode_manifest, 'zcode hooks/hooks.json is auto-discovered; omit duplicate manifest key')
 
     def test_no_nested_clis_custom_agents_or_legacy_hosts(self):
         self.assertFalse((ROOT / 'integrations').exists(), 'redundant integrations/ must stay merged in plugins/')
@@ -72,7 +85,7 @@ class PackagingTests(unittest.TestCase):
             self.assertEqual(manifest['adapter'], harness)
             self.assertIn('source_tree_sha256', manifest)
             self.assertTrue((pdir / 'skills' / 'insightpro' / 'resources' / 'skill_metadata.json').is_file())
-            if harness in ('claude-code', 'qoder'):
+            if harness in ('claude-code', 'qoder', 'kimi-code', 'zcode'):
                 self.assertNotIn('allowed-tools:', skill_md.read_text(encoding='utf-8'))
             for rel, expected_sha in manifest['files'].items():
                 actual_sha = hashlib.sha256((pdir / rel).read_bytes()).hexdigest()
@@ -157,6 +170,31 @@ class PackagingTests(unittest.TestCase):
         self.assertRegex(dsh_ver['source']['commit'], r'^[0-9a-f]{40}$')
         self.assertEqual(dsh_ver['source']['path'], 'plugins/dsh/insightpro')
         self.assertEqual(dsh_ver['engines']['dsh'], dsh_pkg['engines']['dsh'])
+
+        # Kimi Code custom marketplace v2 (.kimi-code/marketplace.json)
+        km = json.loads((ROOT / '.kimi-code' / 'marketplace.json').read_text())
+        self.assertEqual(km.get('version'), '2')
+        k_entry = km['plugins'][0]
+        self.assertEqual(k_entry['id'], 'insightpro')
+        self.assertEqual(
+            k_entry['source'],
+            f'https://github.com/liuhanzuo/InsightPro-plugins/tree/{mp_cfg["gitRef"]}/plugins/kimi-code/insightpro',
+        )
+        self.assertTrue((HARNESSES['kimi-code'] / 'kimi.plugin.json').is_file())
+
+        # ZCode marketplace (.zcode-plugin/marketplace.json) with strict i18n parity
+        z_manifest = json.loads((HARNESSES['zcode'] / '.zcode-plugin' / 'plugin.json').read_text())
+        zm = json.loads((ROOT / '.zcode-plugin' / 'marketplace.json').read_text())
+        self.assertEqual(zm['name'], 'insightpro')
+        z_entry = zm['plugins'][0]
+        self.assertEqual(z_entry['name'], 'insightpro')
+        self.assertEqual(z_entry['version'], expected_version)
+        self.assertEqual(z_entry['description_i18n'], z_manifest['description_i18n'])
+        self.assertEqual(z_entry['source']['source'], 'github')
+        self.assertEqual(z_entry['source']['repo'], 'liuhanzuo/InsightPro-plugins')
+        self.assertEqual(z_entry['source']['path'], 'plugins/zcode/insightpro')
+        self.assertTrue((HARNESSES['zcode'] / 'README.md').is_file())
+        self.assertTrue((HARNESSES['zcode'] / 'README_CN.md').is_file())
 
     def test_packaged_bundles_report_exact_harness_user_agent(self):
         for harness, pdir in HARNESSES.items():

@@ -1,0 +1,35 @@
+{
+  "name": "insightpro",
+  "version": "0.7.0",
+  "description": "Access the InsightPro AI research library (query live counts via `stats`) to find research domains, search distilled insights and open problems, inspect source papers, and run single-agent or harness-native multi-agent research ideation with evidence ledgers and three-layer validation.",
+  "author": {
+    "name": "liuhanzuo"
+  },
+  "license": "MIT",
+  "homepage": "https://lab.einsia.ai/insightpro",
+  "repository": "https://github.com/liuhanzuo/InsightPro-plugins",
+  "keywords": [
+    "research",
+    "literature",
+    "idea-generation",
+    "scientific-discovery",
+    "insights",
+    "papers"
+  ],
+  "interface": {
+    "displayName": "InsightPro",
+    "shortDescription": "Research domains, insights, problems, papers, and validated ideation",
+    "longDescription": "InsightPro condenses ten years of AI literature into semantically indexed research domains with distilled insights (mechanisms and applicability conditions), open problems, and source paper cards. Locate domains, inspect captured evidence, and generate novelty-checked Idea Cards with harness-native workflows.",
+    "developerName": "liuhanzuo",
+    "websiteURL": "https://lab.einsia.ai/insightpro"
+  },
+  "skills": "./skills/",
+  "hooks": [
+    {
+      "event": "PostToolUse",
+      "matcher": "Write|Edit",
+      "command": "python3 ./hooks/validate_artifact.py",
+      "timeout": 15
+    }
+  ]
+}

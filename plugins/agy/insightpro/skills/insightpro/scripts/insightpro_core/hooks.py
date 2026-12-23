@@ -1,4 +1,4 @@
-"""Core lifecycle hook handler shared by AGY, Claude Code, and Qoder thin adapter wrappers."""
+"""Core lifecycle hook handler shared by AGY, Claude Code, Qoder, Kimi Code, ZCode, and OpenCode wrappers."""
 import os
 from pathlib import Path
 
@@ -24,9 +24,15 @@ def _has_symlink_to(start_path, stop_dir):
 
 def detect_task_artifact(file_path):
     """Identify an InsightPro task idea, blueprint, or review JSON only inside an authentic task workspace."""
-    if not file_path:
+    if not isinstance(file_path, (str, os.PathLike)):
         return None
-    raw_p = Path(os.path.abspath(str(file_path)))
+    raw_str = os.fspath(file_path)
+    if not raw_str or '\x00' in raw_str:
+        return None
+    # Reject parent-traversal segments before abspath() can lexically collapse `<symlink>/..`.
+    if '..' in Path(raw_str).parts:
+        return None
+    raw_p = Path(os.path.abspath(raw_str))
     if raw_p.suffix.lower() != '.json':
         return None
 

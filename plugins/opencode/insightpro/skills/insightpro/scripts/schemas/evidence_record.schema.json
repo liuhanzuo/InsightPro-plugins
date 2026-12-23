@@ -1,0 +1,28 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "InsightPro Evidence Record",
+  "type": "object",
+  "required": ["evidence_id", "at", "actor", "source_type", "verification_level"],
+  "properties": {
+    "evidence_id": { "type": "string", "minLength": 1 },
+    "at": { "type": "string" },
+    "actor": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,95}$" },
+    "source_type": { "type": "string", "enum": ["insightpro_api", "web", "arxiv", "paper", "local_note", "full_context"] },
+    "verification_level": { "type": "string", "enum": ["captured", "cited_only", "unverifiable"] },
+    "outcome": { "type": "string" },
+    "evidence_generation": { "type": "integer", "minimum": 1 },
+    "title": { "type": "string" },
+    "method": { "type": "string" },
+    "url": { "type": ["string", "null"] },
+    "status": {},
+    "request_id": { "type": "string" },
+    "attempt": { "type": "integer", "minimum": 1 },
+    "max_attempts": { "type": "integer", "minimum": 1 },
+    "retrying": { "type": "boolean" },
+    "sha256": { "type": ["string", "null"] },
+    "snapshot_path": { "type": ["string", "null"] },
+    "error": { "type": ["string", "null"] },
+    "metadata": { "type": "object" }
+  },
+  "additionalProperties": true
+}

@@ -1,0 +1,66 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "InsightPro Local Knowledge Base Manifest",
+  "type": "object",
+  "required": [
+    "kb_format",
+    "kb_id",
+    "kb_uid",
+    "origin_uri",
+    "api_version",
+    "core_version",
+    "schema_version",
+    "domains",
+    "counts",
+    "next_seq",
+    "created_at",
+    "updated_at"
+  ],
+  "properties": {
+    "kb_format": { "type": "string", "const": "insightpro.kb.v1" },
+    "kb_id": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,95}$" },
+    "kb_uid": { "type": "string", "pattern": "^[a-z0-9][a-z0-9-]{0,47}$" },
+    "origin_uri": { "type": "string", "pattern": "^kb://[a-z0-9][a-z0-9-]{0,47}$" },
+    "api_version": { "type": "string", "minLength": 1 },
+    "core_version": { "type": "string", "minLength": 1 },
+    "schema_version": { "type": "string", "minLength": 1 },
+    "sqlite_path": { "type": "string", "minLength": 1 },
+    "domains": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["id", "name"],
+        "properties": {
+          "id": { "type": "string", "pattern": "^[a-z0-9][a-z0-9-]{0,47}$" },
+          "name": { "type": "string", "minLength": 1 },
+          "name_en": { "type": "string" },
+          "name_zh": { "type": ["string", "null"] },
+          "description": { "type": "string" },
+          "description_en": { "type": "string" },
+          "description_zh": { "type": ["string", "null"] }
+        }
+      }
+    },
+    "counts": {
+      "type": "object",
+      "required": ["domains", "papers", "source_cards", "insights", "problems", "entries"],
+      "properties": {
+        "domains": { "type": "integer", "minimum": 0 },
+        "papers": { "type": "integer", "minimum": 0 },
+        "source_cards": { "type": "integer", "minimum": 0 },
+        "insights": { "type": "integer", "minimum": 0 },
+        "problems": { "type": "integer", "minimum": 0 },
+        "entries": { "type": "integer", "minimum": 0 }
+      }
+    },
+    "next_seq": {
+      "type": "object",
+      "properties": {}
+    },
+    "embedding_model": { "type": ["string", "null"] },
+    "embedding_dim": { "type": ["integer", "null"], "minimum": 1 },
+    "created_at": { "type": "string", "minLength": 1 },
+    "updated_at": { "type": "string", "minLength": 1 }
+  },
+  "additionalProperties": true
+}
