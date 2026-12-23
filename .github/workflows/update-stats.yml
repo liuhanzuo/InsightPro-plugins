@@ -70,8 +70,33 @@ jobs:
         run: |
           mkdir -p _private_prev _private
           echo "HAS_PRIVATE_PREV=false" >> "$GITHUB_ENV"
-          ART_ID="$(gh api --paginate --slurp "repos/${GITHUB_REPOSITORY}/actions/artifacts?name=real-plugin-downloads&per_page=100" \
-            --jq '[.[].artifacts[] | select(.expired == false)] | sort_by(.created_at) | last | .id // empty')"
+          trap 'rm -f _artifacts.json _private_prev.zip' EXIT
+          gh api --paginate --slurp "repos/${GITHUB_REPOSITORY}/actions/artifacts?name=real-plugin-downloads&per_page=100" > _artifacts.json
+          ART_ID="$(python3 - <<'PY'
+          import json
+          from pathlib import Path
+
+          pages = json.loads(Path('_artifacts.json').read_text(encoding='utf-8'))
+          if isinstance(pages, dict):
+              pages = [pages]
+          if not isinstance(pages, list):
+              raise SystemExit('Error: unexpected artifacts API payload type')
+          arts = [
+              a for p in pages if isinstance(p, dict)
+              for a in (p.get('artifacts') or [])
+              if isinstance(a, dict)
+              and a.get('name') == 'real-plugin-downloads'
+              and a.get('expired') is False
+              and a.get('id') is not None
+          ]
+          arts.sort(key=lambda a: (
+              str(a.get('created_at') or ''),
+              int(a['id']) if isinstance(a.get('id'), int) else 0,
+              str(a.get('id')),
+          ))
+          print(arts[-1]['id'] if arts else '')
+          PY
+          )"
           if [ -z "${ART_ID}" ]; then
             echo "No prior unexpired real-plugin-downloads artifact found; starting fresh ledger."
             exit 0
@@ -82,7 +107,6 @@ jobs:
               exit 1
               ;;
           esac
-          trap 'rm -f _private_prev.zip' EXIT
           gh api "repos/${GITHUB_REPOSITORY}/actions/artifacts/${ART_ID}/zip" > _private_prev.zip
           python3 - <<'PY'
           from pathlib import Path

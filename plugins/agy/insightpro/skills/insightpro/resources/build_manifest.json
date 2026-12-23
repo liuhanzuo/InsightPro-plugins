@@ -3,7 +3,7 @@
   "schema_version": "1.0.0",
   "adapter": "agy",
   "adapter_version": "0.6.0",
-  "source_tree_sha256": "dd7b71900bb87323f9c1d897d6a77efd98c78771292ad5cfb1cf59070ece7512",
+  "source_tree_sha256": "ccf5e289d98cdcf1a3102842d3ae96d045f99267054d54bdffcd934ed051b13e",
   "files": {
     "LICENSE": "065d8cdd099d0d069cceafcfbee435d9b9e67cf9e7e072e4dd7b66b1aa17386f",
     "hooks/validate_artifact.py": "04103b69d7c81c73c46aa613dcc93b3e82a3b1fe7516e2b4c4aa5c542c89f1c9",

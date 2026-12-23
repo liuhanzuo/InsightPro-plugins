@@ -944,7 +944,7 @@ def _render_cumulative_svg(
     parts.append(
         f'  <text x="{W - 20}" y="26" text-anchor="end">'
         f'<tspan font-size="16" font-weight="700" fill="{c["ink"]}">{_esc(f"{hero_total:,}")}</tspan>'
-        f'<tspan dx="8" font-size="12" font-weight="700" fill="{accent}">+{_esc(f"{latest_daily:,}")}</tspan></text>'
+        f'<tspan dx="8" font-size="12" font-weight="700" fill="{accent}">+{_esc(f"{latest_daily:,}")} today</tspan></text>'
     )
 
     # Header line 2: key value metadata strip                      first..latest
@@ -1117,13 +1117,7 @@ def render_cumulative_svg(stats_doc, theme='light'):
     cum_total = _non_neg_int(totals.get('cumulative_total'))
     latest_daily = _non_neg_int(totals.get('latest_daily_total'))
     gh_clones = _non_neg_int(totals.get('github_clones'))
-    clones_u14_raw = totals.get('github_unique_cloners_14d')
-    clones_u14 = _non_neg_int(clones_u14_raw) if clones_u14_raw is not None else None
-    clones_usum = _non_neg_int(totals.get('cumulative_daily_unique_cloners'))
     gh_views = _non_neg_int(totals.get('github_views'))
-    views_u14_raw = totals.get('github_unique_visitors_14d')
-    views_u14 = _non_neg_int(views_u14_raw) if views_u14_raw is not None else None
-    views_usum = _non_neg_int(totals.get('cumulative_daily_unique_visitors'))
     rel_npm_total = _non_neg_int(totals.get('agy_release_downloads')) + _non_neg_int(totals.get('dsh_npm_downloads'))
     days_tracked = _non_neg_int(totals.get('days_tracked'))
     first_date = str(totals.get('first_date') or '')
@@ -1135,15 +1129,13 @@ def render_cumulative_svg(stats_doc, theme='light'):
     usage_available = bool(stats_doc.get('usage_available', False))
     api_calls = _non_neg_int(totals.get('api_calls'))
 
-    u_tag = f'{clones_u14:,}u/14d' if clones_u14 is not None else f'{clones_usum:,}u sum'
-    v_tag = f'{views_u14:,}u/14d' if views_u14 is not None else f'{views_usum:,}u sum'
     meta_pairs = [
-        ('clones', f'{gh_clones:,} ({u_tag})'),
-        ('views', f'{gh_views:,} ({v_tag})'),
+        ('clones', f'{gh_clones:,}'),
+        ('views', f'{gh_views:,}'),
     ]
     if rel_npm_total > 0:
         meta_pairs.append(('rel+npm', f'{rel_npm_total:,}'))
-    meta_pairs.append(('', f'{days_tracked}d utc'))
+    meta_pairs.append(('', f'{days_tracked} day{"s" if days_tracked != 1 else ""}'))
     if usage_available:
         meta_pairs.append(('api', f'{api_calls:,}'))
 
@@ -1165,7 +1157,7 @@ def render_cumulative_svg(stats_doc, theme='light'):
         date_range=date_range,
         points=points,
         accent=c['accent'],
-        footer_left='github traffic api · 14d window archived daily (repo-level incl. fetches & scanners)',
+        footer_left='source: github traffic',
         updated_day=updated_day,
     )
 
