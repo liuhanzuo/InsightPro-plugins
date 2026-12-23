@@ -1,12 +1,34 @@
 # InsightPro Native Plugins
 
-**Harness-agnostic Core · Harness-native Execution** (`v0.6.0`)
+**Turn your coding agent into a grounded AI research partner — zero dependencies, 5 native harnesses (`v0.6.0`).**
 
-![GitHub Clones](https://img.shields.io/endpoint?url=https%3A%2F%2Fraw.githubusercontent.com%2Fliuhanzuo%2FInsightPro-plugins%2Fstats%2Fbadges%2Fclones.json&style=flat-square)
-![Unique Cloners](https://img.shields.io/endpoint?url=https%3A%2F%2Fraw.githubusercontent.com%2Fliuhanzuo%2FInsightPro-plugins%2Fstats%2Fbadges%2Funique-cloners.json&style=flat-square)
-![Repo Views](https://img.shields.io/endpoint?url=https%3A%2F%2Fraw.githubusercontent.com%2Fliuhanzuo%2FInsightPro-plugins%2Fstats%2Fbadges%2Fviews.json&style=flat-square)
+![GitHub Clones](https://img.shields.io/endpoint?url=https%3A%2F%2Fraw.githubusercontent.com%2Fliuhanzuo%2FInsightPro-plugins%2Fstats%2Fbadges%2Fclones.json&style=flat-square) ![Unique Cloners](https://img.shields.io/endpoint?url=https%3A%2F%2Fraw.githubusercontent.com%2Fliuhanzuo%2FInsightPro-plugins%2Fstats%2Fbadges%2Funique-cloners.json&style=flat-square) ![Repo Views](https://img.shields.io/endpoint?url=https%3A%2F%2Fraw.githubusercontent.com%2Fliuhanzuo%2FInsightPro-plugins%2Fstats%2Fbadges%2Fviews.json&style=flat-square) ![License: MIT](https://img.shields.io/badge/license-MIT-1f2328?style=flat-square)
 
-`InsightPro-plugins` provides one shared scientific **Core** (Python 3.9+ standard library only, zero third-party dependencies, no nested agent orchestrators) packaged with thin host-native **Adapters** for:
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/liuhanzuo/InsightPro-plugins/stats/charts/downloads-dark.svg" />
+  <img alt="InsightPro cumulative clones and downloads chart" src="https://raw.githubusercontent.com/liuhanzuo/InsightPro-plugins/stats/charts/downloads-light.svg" width="820" />
+</picture>
+
+<!-- Phase 2: uncomment once USAGE_STATS_URL is configured on the repository
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/liuhanzuo/InsightPro-plugins/stats/charts/usage-dark.svg" />
+  <img alt="InsightPro cumulative API calls chart" src="https://raw.githubusercontent.com/liuhanzuo/InsightPro-plugins/stats/charts/usage-light.svg" width="820" />
+</picture>
+-->
+
+> **Why InsightPro Plugins?**
+> - **105k+ distilled insights & open problems**, **256k+ source papers** across **856 AI domains** via [`insightpro-api.einsia.ai`](https://insightpro-api.einsia.ai) — no API key required.
+> - **One zero-dep Core** (Python 3.9+ stdlib only, no nested orchestrators) packaged natively for **5 harnesses**, with actor-sharded evidence ledgers, 3-layer deterministic validation, and local `--kb` SQLite/FTS5 federation.
+
+<details>
+<summary>Chart methodology (updated daily from GitHub Traffic API)</summary>
+
+- **Traffic archival**: [`.github/workflows/update-stats.yml`](https://github.com/liuhanzuo/InsightPro-plugins/blob/main/.github/workflows/update-stats.yml) snapshots GitHub's rolling 14-day clone/view window daily to an orphan `stats` branch. GitHub clone totals are repo-level and include CLI installs, `git fetch`/`pull`, and public scanners/mirrors.
+- **API usage (no client telemetry)**: Set `USAGE_STATS_URL` once `insightpro-api.einsia.ai` exposes server-side counts grouped by `User-Agent: insightpro-core/*`; local offline `--kb` queries never leave your machine and are excluded.
+
+</details>
+
+`InsightPro-plugins` provides one shared scientific **Core** packaged with thin host-native **Adapters** for:
 
 - **Antigravity (`agy`)** — `plugins/agy/insightpro`
 - **OpenAI Codex (`codex`)** — `plugins/codex/insightpro`
@@ -216,25 +238,6 @@ Running `insightpro_cli.py validate` evaluates three deterministic layers agains
   - `unverified`: Validation failed, `--no-log` was set, `clean-task --evidence-only` cleared evidence, or no task ledger exists.
 
 **Important scope disclaimer**: Passing `validate` checks structural schema and immutable evidence bindings only—it does not establish scientific novelty or experimental correctness. Every validated result is bound to a specific `(idea_id, version, content_sha256, evidence_generation, policy)`.
-
----
-
-## Downloads & Usage
-
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/liuhanzuo/InsightPro-plugins/stats/charts/downloads-dark.svg" />
-  <img alt="InsightPro cumulative clones and downloads chart" src="https://raw.githubusercontent.com/liuhanzuo/InsightPro-plugins/stats/charts/downloads-light.svg" width="820" />
-</picture>
-
-<!-- Phase 2: uncomment once USAGE_STATS_URL is configured on the repository
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/liuhanzuo/InsightPro-plugins/stats/charts/usage-dark.svg" />
-  <img alt="InsightPro cumulative API calls chart" src="https://raw.githubusercontent.com/liuhanzuo/InsightPro-plugins/stats/charts/usage-light.svg" width="820" />
-</picture>
--->
-
-- **Traffic archival**: [`.github/workflows/update-stats.yml`](https://github.com/liuhanzuo/InsightPro-plugins/blob/main/.github/workflows/update-stats.yml) snapshots GitHub's rolling 14-day clone/view window daily to an orphan `stats` branch. GitHub clone totals are repo-level and include CLI installs, `git fetch`/`pull`, and public scanners/mirrors.
-- **API usage (no client telemetry)**: Set `USAGE_STATS_URL` once `insightpro-api.einsia.ai` exposes server-side counts grouped by `User-Agent: insightpro-core/*`; local offline `--kb` queries never leave your machine and are excluded.
 
 ---
 
