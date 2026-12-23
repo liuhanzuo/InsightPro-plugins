@@ -1145,14 +1145,14 @@ def render_cumulative_svg(stats_doc, theme='light'):
         meta_pairs.append(('api', f'{api_calls:,}'))
 
     metric_label = 'cumulative'
-    total_unit = f'plugin download{"s" if cum_total != 1 else ""} in total'
+    total_unit = f'repo clone{"s" if cum_total != 1 else ""} in total'
     date_range = f'{first_date}..{latest_date}' if (first_date and latest_date) else (latest_date or updated_day)
     points = _build_chart_points(stats_doc.get('daily'), cum_key='cumulative_total', daily_key='daily_total')
 
     return _render_cumulative_svg(
         theme=theme,
         grad_id=f'cumGrad_{theme}',
-        aria_label=f'{repo} cumulative plugin downloads chart',
+        aria_label=f'{repo} cumulative repo clones chart',
         repo=repo,
         metric_label=metric_label,
         version=version,
