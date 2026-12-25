@@ -2,8 +2,7 @@ name: Update Cumulative Download Chart
 
 on:
   schedule:
-    - cron: '37 2 * * *'
-    - cron: '37 14 * * *'
+    - cron: '37 5,11,17,23 * * *'
   workflow_dispatch:
 
 permissions:
