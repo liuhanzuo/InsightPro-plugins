@@ -3,7 +3,7 @@
   "schema_version": "1.0.0",
   "adapter": "zcode",
   "adapter_version": "0.9.0",
-  "source_tree_sha256": "a26baa792a5097d0be2efccd4cf6e277291f8a8232cd1b401fe67ef85f6bed37",
+  "source_tree_sha256": "a509f7a69029dc8550f5e29623d706fca704bdbc7b80f62f142f04f3afaa3151",
   "files": {
     ".zcode-plugin/plugin.json": "983da09ff85a9155ed9f45c184de49b5c83c56ed81e43ca7950c48f52080d481",
     "LICENSE": "065d8cdd099d0d069cceafcfbee435d9b9e67cf9e7e072e4dd7b66b1aa17386f",

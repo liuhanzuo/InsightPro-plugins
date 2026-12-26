@@ -3,7 +3,7 @@
   "schema_version": "1.0.0",
   "adapter": "cursor",
   "adapter_version": "0.9.0",
-  "source_tree_sha256": "bac1e2559013abdaaa3c155786408f132b7ac15c4906a34294df602d3c9f2a58",
+  "source_tree_sha256": "78d8c765516d6b74d32d53e29e64311ec006d181b5b1c27af0bf82983da08038",
   "files": {
     ".cursor-plugin/plugin.json": "619893087b233cc9bd3b34845c2e781bd6136606870d7bca2624ab6b425f3b81",
     "LICENSE": "065d8cdd099d0d069cceafcfbee435d9b9e67cf9e7e072e4dd7b66b1aa17386f",

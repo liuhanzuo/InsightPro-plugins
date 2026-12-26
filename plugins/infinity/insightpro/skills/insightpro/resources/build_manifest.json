@@ -3,7 +3,7 @@
   "schema_version": "1.0.0",
   "adapter": "infinity",
   "adapter_version": "0.9.0",
-  "source_tree_sha256": "42cf5a811f862ef61f2cd6efa6e0341b5197bd5887ca30d06ee22616a77a6140",
+  "source_tree_sha256": "a935b1d94c743e72fba3c9746a21279c9294e63b76ee10937cb556893e2f70c7",
   "files": {
     "INFINITY.md": "6de557e9e340207fbe35839f136b49c59162dd628d6236179f770523091a5544",
     "LICENSE": "065d8cdd099d0d069cceafcfbee435d9b9e67cf9e7e072e4dd7b66b1aa17386f",

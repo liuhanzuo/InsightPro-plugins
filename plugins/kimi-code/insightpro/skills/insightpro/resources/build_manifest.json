@@ -3,7 +3,7 @@
   "schema_version": "1.0.0",
   "adapter": "kimi-code",
   "adapter_version": "0.9.0",
-  "source_tree_sha256": "99cbd7100c7f7a2d1b498afeb254baaef5abe6eb2fd8bb21bf654a0ba6661f3e",
+  "source_tree_sha256": "0a3114a8c1cd60f52a469e6900b612d5f766b243f0919ee65d4504f85fd52635",
   "files": {
     "LICENSE": "065d8cdd099d0d069cceafcfbee435d9b9e67cf9e7e072e4dd7b66b1aa17386f",
     "hooks/validate_artifact.py": "675d94d4e2373507f67f45970063e8f15ab4ef8d75763f0645816607993056ec",
