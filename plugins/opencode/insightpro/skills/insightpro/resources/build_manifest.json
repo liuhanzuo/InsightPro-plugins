@@ -3,7 +3,7 @@
   "schema_version": "1.0.0",
   "adapter": "opencode",
   "adapter_version": "0.9.0",
-  "source_tree_sha256": "6ad98e39879e7f263f6c0447ce96d14b1edc9c25e04a0662aa34bed02ca6cae1",
+  "source_tree_sha256": "ed2cb5cea1fb5e37611b76bdb9c93f50b48675c4d943723da5dd595c6c753061",
   "files": {
     "LICENSE": "065d8cdd099d0d069cceafcfbee435d9b9e67cf9e7e072e4dd7b66b1aa17386f",
     "README.md": "5e12ee576c5346fd9e4d17624d68ff778c88bc4e472aa9c4f0ee158327c02590",

@@ -201,5 +201,118 @@ jobs:
             echo "No stats changes to publish."
             exit 0
           fi
+          if ! git diff --cached --quiet -- charts; then
+            echo "CHARTS_CHANGED=true" >> "$GITHUB_ENV"
+          fi
           git commit -m "chore(stats): update cumulative download chart"
           git push origin HEAD:refs/heads/stats
+
+      - name: Purge jsDelivr and warm GitHub Camo chart cache
+        if: env.CHARTS_CHANGED == 'true' || github.event_name == 'workflow_dispatch'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+        run: |
+          python3 - <<'PY'
+          from concurrent.futures import ThreadPoolExecutor
+          import json
+          import os
+          import re
+          import subprocess
+          import sys
+          from urllib.error import HTTPError, URLError
+          from urllib.request import Request, urlopen
+
+          CHARTS = (
+              'charts/downloads-light.svg',
+              'charts/downloads-dark.svg',
+              'charts/usage-light.svg',
+              'charts/usage-dark.svg',
+          )
+          UA = {'User-Agent': 'insightpro-stats-cache-warmer/1.0'}
+          repo = os.environ['GITHUB_REPOSITORY'].strip()
+          cdn_urls = {
+              rel: f'https://cdn.jsdelivr.net/gh/{repo}@stats/{rel}'
+              for rel in CHARTS
+          }
+          expected_urls = set(cdn_urls.values())
+
+          def purge_jsdelivr(rel):
+              url = f'https://purge.jsdelivr.net/gh/{repo}@stats/{rel}'
+              req = Request(url, headers=UA, method='GET')
+              try:
+                  with urlopen(req, timeout=15) as resp:
+                      body = resp.read().decode('utf-8', errors='replace')
+                      try:
+                          payload = json.loads(body)
+                          path_info = (payload.get('paths') or {}).get(f'/gh/{repo}@stats/{rel}') or {}
+                          providers = path_info.get('providers')
+                          print(f'[jsDelivr PURGE] {rel} -> HTTP {resp.status} status={payload.get("status")} providers={providers}')
+                      except json.JSONDecodeError:
+                          print(f'[jsDelivr PURGE] {rel} -> HTTP {resp.status} (non-JSON body len={len(body)})')
+              except HTTPError as exc:
+                  print(f'Warning: jsDelivr purge {rel} returned HTTP {exc.code}', file=sys.stderr)
+              except (URLError, TimeoutError, OSError) as exc:
+                  print(f'Warning: jsDelivr purge {rel} failed: {exc}', file=sys.stderr)
+
+          with ThreadPoolExecutor(max_workers=len(CHARTS)) as pool:
+              list(pool.map(purge_jsdelivr, CHARTS))
+
+          md = '\n'.join(f'![]({url})' for url in cdn_urls.values())
+          try:
+              proc = subprocess.run(
+                  ['gh', 'api', 'markdown', '-f', f'text={md}', '-f', 'mode=gfm', '-f', f'context={repo}'],
+                  text=True,
+                  capture_output=True,
+                  timeout=30,
+                  check=False,
+              )
+              if proc.returncode != 0:
+                  print(f'Warning: gh api markdown failed (rc={proc.returncode}): {proc.stderr.strip()}', file=sys.stderr)
+                  sys.exit(0)
+              rendered = proc.stdout
+          except (OSError, subprocess.SubprocessError) as exc:
+              print(f'Warning: gh api markdown invocation failed: {exc}', file=sys.stderr)
+              sys.exit(0)
+
+          camo_map = {}
+          for match in re.finditer(r'(https://camo\.githubusercontent\.com/[0-9a-f]+/([0-9a-f]+))', rendered):
+              camo_url, hex_target = match.group(1), match.group(2)
+              try:
+                  decoded = bytes.fromhex(hex_target).decode('utf-8')
+              except ValueError:
+                  continue
+              if decoded in expected_urls and decoded not in camo_map:
+                  camo_map[decoded] = camo_url
+
+          missing = sorted(expected_urls - set(camo_map.keys()))
+          if missing:
+              print(f'Warning: missing Camo URLs for: {missing}', file=sys.stderr)
+
+          def purge_and_warm_camo(rel_and_urls):
+              rel, cdn_url, camo_url = rel_and_urls
+              purge_status = 'err'
+              try:
+                  with urlopen(Request(camo_url, headers=UA, method='PURGE'), timeout=15) as resp:
+                      purge_status = str(resp.status)
+              except HTTPError as exc:
+                  purge_status = f'HTTP {exc.code}'
+                  print(f'Warning: Camo PURGE {rel} returned HTTP {exc.code}', file=sys.stderr)
+              except (URLError, TimeoutError, OSError) as exc:
+                  print(f'Warning: Camo PURGE {rel} failed: {exc}', file=sys.stderr)
+
+              try:
+                  with urlopen(Request(camo_url, headers=UA, method='GET'), timeout=15) as resp:
+                      data = resp.read()
+                      ct = resp.headers.get('Content-Type', '')
+                      print(f'[Camo] {rel} -> PURGE={purge_status} GET={resp.status} bytes={len(data)} content-type={ct}')
+              except HTTPError as exc:
+                  print(f'Warning: Camo GET {rel} returned HTTP {exc.code} (PURGE={purge_status})', file=sys.stderr)
+              except (URLError, TimeoutError, OSError) as exc:
+                  print(f'Warning: Camo GET {rel} failed (PURGE={purge_status}): {exc}', file=sys.stderr)
+
+          targets = [(rel, cdn_urls[rel], camo_map[cdn_urls[rel]]) for rel in CHARTS if cdn_urls[rel] in camo_map]
+          if targets:
+              with ThreadPoolExecutor(max_workers=len(targets)) as pool:
+                  list(pool.map(purge_and_warm_camo, targets))
+          PY

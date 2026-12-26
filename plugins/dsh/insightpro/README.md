@@ -5,14 +5,16 @@
 ![GitHub Clones](https://img.shields.io/endpoint?url=https%3A%2F%2Fraw.githubusercontent.com%2Fliuhanzuo%2FInsightPro-plugins%2Fstats%2Fbadges%2Fclones.json&style=flat-square) ![Repo Views](https://img.shields.io/endpoint?url=https%3A%2F%2Fraw.githubusercontent.com%2Fliuhanzuo%2FInsightPro-plugins%2Fstats%2Fbadges%2Fviews.json&style=flat-square) ![License: MIT](https://img.shields.io/badge/license-MIT-1f2328?style=flat-square)
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/liuhanzuo/InsightPro-plugins/stats/charts/downloads-dark.svg" />
-  <img alt="InsightPro cumulative clones and downloads chart" src="https://raw.githubusercontent.com/liuhanzuo/InsightPro-plugins/stats/charts/downloads-light.svg" width="820" />
+  <source media="(prefers-color-scheme: dark)" srcset="https://cdn.jsdelivr.net/gh/liuhanzuo/InsightPro-plugins@stats/charts/downloads-dark.svg" />
+  <source media="(prefers-color-scheme: light)" srcset="https://cdn.jsdelivr.net/gh/liuhanzuo/InsightPro-plugins@stats/charts/downloads-light.svg" />
+  <img alt="InsightPro cumulative clones and downloads chart" src="https://cdn.jsdelivr.net/gh/liuhanzuo/InsightPro-plugins@stats/charts/downloads-light.svg" width="820" height="320" />
 </picture>
 
 <!-- Phase 2: uncomment once USAGE_STATS_URL is configured on the repository
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/liuhanzuo/InsightPro-plugins/stats/charts/usage-dark.svg" />
-  <img alt="InsightPro cumulative API calls chart" src="https://raw.githubusercontent.com/liuhanzuo/InsightPro-plugins/stats/charts/usage-light.svg" width="820" />
+  <source media="(prefers-color-scheme: dark)" srcset="https://cdn.jsdelivr.net/gh/liuhanzuo/InsightPro-plugins@stats/charts/usage-dark.svg" />
+  <source media="(prefers-color-scheme: light)" srcset="https://cdn.jsdelivr.net/gh/liuhanzuo/InsightPro-plugins@stats/charts/usage-light.svg" />
+  <img alt="InsightPro cumulative API calls chart" src="https://cdn.jsdelivr.net/gh/liuhanzuo/InsightPro-plugins@stats/charts/usage-light.svg" width="820" height="320" />
 </picture>
 -->
 
