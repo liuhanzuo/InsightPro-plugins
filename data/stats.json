@@ -2,7 +2,7 @@
   "schema_version": 2,
   "repo": "liuhanzuo/InsightPro-plugins",
   "version": "0.9.0",
-  "updated_at": "2026-12-26T21:02:21Z",
+  "updated_at": "2026-12-27T02:45:51Z",
   "is_demo": false,
   "traffic_available": true,
   "traffic_error": null,
@@ -30,7 +30,7 @@
   "totals": {
     "cumulative_total": 2356,
     "latest_daily_total": 282,
-    "last_7d_total": 1435,
+    "last_7d_total": 1330,
     "last_30d_total": 2356,
     "github_clones": 2356,
     "github_unique_cloners_14d": 1282,
