@@ -2,7 +2,7 @@
   "schema_version": 2,
   "repo": "liuhanzuo/InsightPro-plugins",
   "version": "0.9.0",
-  "updated_at": "2026-12-29T01:13:45Z",
+  "updated_at": "2026-12-29T13:52:03Z",
   "is_demo": false,
   "traffic_available": true,
   "traffic_error": null,
@@ -12,7 +12,7 @@
   "usage_source": null,
   "repo_meta": {
     "created_at": "2026-12-03",
-    "stars": 10,
+    "stars": 11,
     "forks": 0,
     "watchers": 0
   },
@@ -28,16 +28,16 @@
     "usage_by_harness": {}
   },
   "totals": {
-    "cumulative_total": 2846,
-    "latest_daily_total": 231,
-    "last_7d_total": 1449,
-    "last_30d_total": 2846,
-    "github_clones": 2846,
-    "github_unique_cloners_14d": 1432,
-    "cumulative_daily_unique_cloners": 1780,
-    "github_views": 781,
-    "github_unique_visitors_14d": 386,
-    "cumulative_daily_unique_visitors": 479,
+    "cumulative_total": 3057,
+    "latest_daily_total": 211,
+    "last_7d_total": 1660,
+    "last_30d_total": 3057,
+    "github_clones": 3057,
+    "github_unique_cloners_14d": 1516,
+    "cumulative_daily_unique_cloners": 1904,
+    "github_views": 837,
+    "github_unique_visitors_14d": 423,
+    "cumulative_daily_unique_visitors": 526,
     "dsh_npm_downloads": 0,
     "agy_release_downloads": 0,
     "api_calls": 0,
@@ -47,9 +47,9 @@
     "cumulative_daily_active_clients": 0,
     "latest_daily_active_clients": 0,
     "usage_days_tracked": 0,
-    "days_tracked": 21,
+    "days_tracked": 22,
     "first_date": "2026-12-07",
-    "latest_date": "2026-12-27"
+    "latest_date": "2026-12-28"
   },
   "daily": [
     {
@@ -426,6 +426,24 @@
       "cumulative_total": 2846,
       "cumulative_github_clones": 2846,
       "cumulative_unique_cloners": 1780,
+      "cumulative_dsh_npm": 0,
+      "cumulative_agy_release": 0,
+      "cumulative_api_calls": 0
+    },
+    {
+      "date": "2026-12-28",
+      "github_clones": 211,
+      "github_unique_cloners": 124,
+      "github_views": 56,
+      "github_unique_visitors": 47,
+      "dsh_npm_downloads": 0,
+      "agy_release_downloads": 0,
+      "api_calls": 0,
+      "active_clients": 0,
+      "daily_total": 211,
+      "cumulative_total": 3057,
+      "cumulative_github_clones": 3057,
+      "cumulative_unique_cloners": 1904,
       "cumulative_dsh_npm": 0,
       "cumulative_agy_release": 0,
       "cumulative_api_calls": 0
