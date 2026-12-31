@@ -5,16 +5,16 @@
 ![GitHub Clones](https://img.shields.io/endpoint?url=https%3A%2F%2Fraw.githubusercontent.com%2Fliuhanzuo%2FInsightPro-plugins%2Fstats%2Fbadges%2Fclones.json&style=flat-square) ![Repo Views](https://img.shields.io/endpoint?url=https%3A%2F%2Fraw.githubusercontent.com%2Fliuhanzuo%2FInsightPro-plugins%2Fstats%2Fbadges%2Fviews.json&style=flat-square) ![License: MIT](https://img.shields.io/badge/license-MIT-1f2328?style=flat-square)
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="https://cdn.jsdelivr.net/gh/liuhanzuo/InsightPro-plugins@stats/charts/downloads-dark.svg" />
-  <source media="(prefers-color-scheme: light)" srcset="https://cdn.jsdelivr.net/gh/liuhanzuo/InsightPro-plugins@stats/charts/downloads-light.svg" />
-  <img alt="InsightPro cumulative clones and downloads chart" src="https://cdn.jsdelivr.net/gh/liuhanzuo/InsightPro-plugins@stats/charts/downloads-light.svg" width="820" height="320" />
+  <source media="(prefers-color-scheme: dark)" srcset="https://liuhanzuo.github.io/InsightPro-plugins/charts/downloads-dark.svg" />
+  <source media="(prefers-color-scheme: light)" srcset="https://liuhanzuo.github.io/InsightPro-plugins/charts/downloads-light.svg" />
+  <img alt="InsightPro cumulative clones and downloads chart" src="https://liuhanzuo.github.io/InsightPro-plugins/charts/downloads-light.svg" width="820" height="320" />
 </picture>
 
 <!-- Phase 2: uncomment once USAGE_STATS_URL is configured on the repository
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="https://cdn.jsdelivr.net/gh/liuhanzuo/InsightPro-plugins@stats/charts/usage-dark.svg" />
-  <source media="(prefers-color-scheme: light)" srcset="https://cdn.jsdelivr.net/gh/liuhanzuo/InsightPro-plugins@stats/charts/usage-light.svg" />
-  <img alt="InsightPro cumulative API calls chart" src="https://cdn.jsdelivr.net/gh/liuhanzuo/InsightPro-plugins@stats/charts/usage-light.svg" width="820" height="320" />
+  <source media="(prefers-color-scheme: dark)" srcset="https://liuhanzuo.github.io/InsightPro-plugins/charts/usage-dark.svg" />
+  <source media="(prefers-color-scheme: light)" srcset="https://liuhanzuo.github.io/InsightPro-plugins/charts/usage-light.svg" />
+  <img alt="InsightPro cumulative API calls chart" src="https://liuhanzuo.github.io/InsightPro-plugins/charts/usage-light.svg" width="820" height="320" />
 </picture>
 -->
 
@@ -352,7 +352,7 @@ scripts/
   collect_stats.py                 # Aggregates GitHub traffic, releases, npm & optional API usage into stats-branch SVGs/badges
   marketplace_config.json          # Git ref & pinned DSH bundle commit/timestamp for marketplace indexes
 .github/
-  workflows/update-stats.yml       # Daily GitHub Actions job publishing charts, badges & ledger to orphan `stats` branch
+  workflows/update-stats.yml       # Scheduled GitHub Actions job publishing charts, badges & ledger to orphan `stats` branch (GitHub Pages)
 .agents/
   plugins.json                     # AGY workspace plugin discovery pointing at plugins/agy
   plugins/marketplace.json         # Codex marketplace catalog

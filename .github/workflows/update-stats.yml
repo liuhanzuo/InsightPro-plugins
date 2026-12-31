@@ -196,31 +196,40 @@ jobs:
           trap 'rm -f "$ASKPASS_SCRIPT"' EXIT
 
           cd _stats
-          git add -f data charts badges
+          : > .nojekyll
+          git add -f .nojekyll data charts badges
           if git diff --cached --quiet; then
             echo "No stats changes to publish."
             exit 0
           fi
           if ! git diff --cached --quiet -- charts; then
             echo "CHARTS_CHANGED=true" >> "$GITHUB_ENV"
+            echo "CHARTS_CHANGED_FILES=$(git diff --cached --name-only -- charts | paste -sd, -)" >> "$GITHUB_ENV"
           fi
           git commit -m "chore(stats): update cumulative download chart"
           git push origin HEAD:refs/heads/stats
 
-      - name: Purge jsDelivr and warm GitHub Camo chart cache
+      - name: Wait for GitHub Pages deploy and warm GitHub Camo chart cache
         if: env.CHARTS_CHANGED == 'true' || github.event_name == 'workflow_dispatch'
         env:
           GH_TOKEN: ${{ github.token }}
           GITHUB_REPOSITORY: ${{ github.repository }}
+          CHARTS_CHANGED: ${{ env.CHARTS_CHANGED }}
+          CHARTS_CHANGED_FILES: ${{ env.CHARTS_CHANGED_FILES }}
+          STATS_PAGES_BASE_URL: ${{ vars.STATS_PAGES_BASE_URL }}
         run: |
           python3 - <<'PY'
           from concurrent.futures import ThreadPoolExecutor
-          import json
+          import hashlib
+          from http.client import HTTPException
           import os
+          from pathlib import Path
           import re
           import subprocess
           import sys
+          import time
           from urllib.error import HTTPError, URLError
+          from urllib.parse import urlsplit
           from urllib.request import Request, urlopen
 
           CHARTS = (
@@ -230,35 +239,121 @@ jobs:
               'charts/usage-dark.svg',
           )
           UA = {'User-Agent': 'insightpro-stats-cache-warmer/1.0'}
+          POLL_INTERVAL_S = 5.0
+          POLL_TIMEOUT_S = 120.0
+
           repo = os.environ['GITHUB_REPOSITORY'].strip()
-          cdn_urls = {
-              rel: f'https://cdn.jsdelivr.net/gh/{repo}@stats/{rel}'
-              for rel in CHARTS
-          }
-          expected_urls = set(cdn_urls.values())
+          raw_base = os.environ.get('STATS_PAGES_BASE_URL', '').strip()
 
-          def purge_jsdelivr(rel):
-              url = f'https://purge.jsdelivr.net/gh/{repo}@stats/{rel}'
-              req = Request(url, headers=UA, method='GET')
+          if not raw_base:
               try:
-                  with urlopen(req, timeout=15) as resp:
-                      body = resp.read().decode('utf-8', errors='replace')
-                      try:
-                          payload = json.loads(body)
-                          path_info = (payload.get('paths') or {}).get(f'/gh/{repo}@stats/{rel}') or {}
-                          providers = path_info.get('providers')
-                          print(f'[jsDelivr PURGE] {rel} -> HTTP {resp.status} status={payload.get("status")} providers={providers}')
-                      except json.JSONDecodeError:
-                          print(f'[jsDelivr PURGE] {rel} -> HTTP {resp.status} (non-JSON body len={len(body)})')
-              except HTTPError as exc:
-                  print(f'Warning: jsDelivr purge {rel} returned HTTP {exc.code}', file=sys.stderr)
-              except (URLError, TimeoutError, OSError) as exc:
-                  print(f'Warning: jsDelivr purge {rel} failed: {exc}', file=sys.stderr)
+                  hp_proc = subprocess.run(
+                      ['gh', 'api', f'repos/{repo}', '--jq', '.has_pages'],
+                      text=True,
+                      capture_output=True,
+                      timeout=20,
+                      check=False,
+                  )
+              except (OSError, subprocess.SubprocessError) as exc:
+                  print(f'Warning: failed to query has_pages for {repo}: {exc}', file=sys.stderr)
+                  sys.exit(0)
+              if hp_proc.returncode != 0:
+                  print(f'Warning: gh api repos/{repo} failed (rc={hp_proc.returncode}): {hp_proc.stderr.strip()}', file=sys.stderr)
+                  sys.exit(0)
+              if hp_proc.stdout.strip().lower() != 'true':
+                  print(f'GitHub Pages is not enabled on {repo}; skipping Pages wait and Camo warm.')
+                  sys.exit(0)
+              owner, name = repo.split('/', 1)
+              if name.lower() == f'{owner.lower()}.github.io':
+                  pages_base = f'https://{owner.lower()}.github.io/'
+              else:
+                  pages_base = f'https://{owner.lower()}.github.io/{name}/'
+          else:
+              try:
+                  parts = urlsplit(raw_base)
+                  _ = parts.port
+              except ValueError:
+                  parts = None
+              if (
+                  parts is None
+                  or parts.scheme != 'https'
+                  or not parts.hostname
+                  or '@' in parts.netloc
+                  or parts.username
+                  or parts.password
+                  or parts.query
+                  or parts.fragment
+                  or ')' in raw_base
+                  or any(ord(ch) <= 32 or ord(ch) == 127 for ch in raw_base)
+              ):
+                  print(f'Warning: invalid STATS_PAGES_BASE_URL {raw_base!r}; skipping Pages wait and Camo warm.', file=sys.stderr)
+                  sys.exit(0)
+              pages_base = f'https://{parts.netloc.lower()}{parts.path.rstrip("/")}/'
 
-          with ThreadPoolExecutor(max_workers=len(CHARTS)) as pool:
-              list(pool.map(purge_jsdelivr, CHARTS))
+          pages_urls = {rel: f'{pages_base}{rel}' for rel in CHARTS}
+          expected_urls = set(pages_urls.values())
+          local_hashes = {
+              rel: hashlib.sha256(Path('_stats', rel).read_bytes()).hexdigest()
+              for rel in CHARTS
+              if Path('_stats', rel).is_file()
+          }
 
-          md = '\n'.join(f'![]({url})' for url in cdn_urls.values())
+          changed_raw = os.environ.get('CHARTS_CHANGED_FILES', '').strip()
+          if changed_raw:
+              changed_set = {p.strip() for p in changed_raw.split(',') if p.strip()}
+              probe_rels = [rel for rel in CHARTS if rel in changed_set and rel in local_hashes]
+          elif os.environ.get('CHARTS_CHANGED') == 'true':
+              probe_rels = [rel for rel in CHARTS if rel in local_hashes]
+          else:
+              probe_rels = []
+
+          stale_rels = set()
+          if probe_rels:
+              pending = set(probe_rels)
+              last_states = {rel: 'unattempted' for rel in probe_rels}
+              start = time.monotonic()
+              deadline = start + POLL_TIMEOUT_S
+
+              def check_one(rel):
+                  url = pages_urls[rel]
+                  expected_sha = local_hashes[rel]
+                  try:
+                      with urlopen(Request(url, headers=UA, method='GET'), timeout=15) as resp:
+                          body = resp.read()
+                          got_sha = hashlib.sha256(body).hexdigest()
+                          if resp.status == 200 and got_sha == expected_sha:
+                              return rel, True, f'sha256={expected_sha[:12]}'
+                          return rel, False, f'HTTP {resp.status} sha256={got_sha[:12]}'
+                  except HTTPError as exc:
+                      return rel, False, f'HTTP {exc.code}'
+                  except (URLError, HTTPException, TimeoutError, OSError, ValueError) as exc:
+                      return rel, False, f'{type(exc).__name__}: {exc}'
+
+              with ThreadPoolExecutor(max_workers=len(probe_rels)) as pool:
+                  while pending:
+                      for rel, ok, info in pool.map(check_one, sorted(pending)):
+                          last_states[rel] = info
+                          if ok:
+                              pending.discard(rel)
+                              elapsed = time.monotonic() - start
+                              print(f'[Pages] {rel} live after {elapsed:.1f}s ({info})')
+                      if not pending:
+                          break
+                      remaining = deadline - time.monotonic()
+                      if remaining <= 0:
+                          break
+                      time.sleep(min(POLL_INTERVAL_S, remaining))
+              if pending:
+                  stale_rels = set(pending)
+                  elapsed = time.monotonic() - start
+                  details = ', '.join(f'{r}={last_states[r]}' for r in sorted(stale_rels))
+                  print(
+                      f'Warning: timed out waiting for GitHub Pages deploy after {elapsed:.1f}s '
+                      f'({details}); will PURGE Camo without re-warming stale charts',
+                      file=sys.stderr,
+                  )
+
+          md = '\n'.join(f'![]({url})' for url in pages_urls.values())
           try:
               proc = subprocess.run(
                   ['gh', 'api', 'markdown', '-f', f'text={md}', '-f', 'mode=gfm', '-f', f'context={repo}'],
@@ -290,7 +385,7 @@ jobs:
               print(f'Warning: missing Camo URLs for: {missing}', file=sys.stderr)
 
           def purge_and_warm_camo(rel_and_urls):
-              rel, cdn_url, camo_url = rel_and_urls
+              rel, _pages_url, camo_url = rel_and_urls
               purge_status = 'err'
               try:
                   with urlopen(Request(camo_url, headers=UA, method='PURGE'), timeout=15) as resp:
@@ -298,20 +393,30 @@ jobs:
               except HTTPError as exc:
                   purge_status = f'HTTP {exc.code}'
                   print(f'Warning: Camo PURGE {rel} returned HTTP {exc.code}', file=sys.stderr)
-              except (URLError, TimeoutError, OSError) as exc:
+              except (URLError, HTTPException, TimeoutError, OSError, ValueError) as exc:
                   print(f'Warning: Camo PURGE {rel} failed: {exc}', file=sys.stderr)
+
+              if rel in stale_rels:
+                  print(f'[Camo] {rel} -> PURGE={purge_status} GET=skipped (Pages deploy not yet verified)')
+                  return
 
               try:
                   with urlopen(Request(camo_url, headers=UA, method='GET'), timeout=15) as resp:
                       data = resp.read()
                       ct = resp.headers.get('Content-Type', '')
-                      print(f'[Camo] {rel} -> PURGE={purge_status} GET={resp.status} bytes={len(data)} content-type={ct}')
+                      cc = resp.headers.get('Cache-Control', '')
+                      expected_sha = local_hashes.get(rel)
+                      sha_match = (hashlib.sha256(data).hexdigest() == expected_sha) if expected_sha else None
+                      print(
+                          f'[Camo] {rel} -> PURGE={purge_status} GET={resp.status} '
+                          f'bytes={len(data)} content-type={ct} cache-control="{cc}" sha_match={sha_match}'
+                      )
               except HTTPError as exc:
                   print(f'Warning: Camo GET {rel} returned HTTP {exc.code} (PURGE={purge_status})', file=sys.stderr)
-              except (URLError, TimeoutError, OSError) as exc:
+              except (URLError, HTTPException, TimeoutError, OSError, ValueError) as exc:
                   print(f'Warning: Camo GET {rel} failed (PURGE={purge_status}): {exc}', file=sys.stderr)
 
-          targets = [(rel, cdn_urls[rel], camo_map[cdn_urls[rel]]) for rel in CHARTS if cdn_urls[rel] in camo_map]
+          targets = [(rel, pages_urls[rel], camo_map[pages_urls[rel]]) for rel in CHARTS if pages_urls[rel] in camo_map]
           if targets:
               with ThreadPoolExecutor(max_workers=len(targets)) as pool:
                   list(pool.map(purge_and_warm_camo, targets))
