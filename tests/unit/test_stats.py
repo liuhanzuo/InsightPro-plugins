@@ -5,11 +5,16 @@ import io
 import json
 import os
 from pathlib import Path
+import re
+import subprocess
 import tempfile
+import textwrap
+import time
 import unittest
 from unittest.mock import patch
 from urllib.error import HTTPError
 from urllib.request import Request
+import urllib.request
 import xml.etree.ElementTree as ET
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -763,6 +768,154 @@ class StatsCollectorTests(unittest.TestCase):
             self.assertEqual(pdoc2['channels']['dsh_npm']['cumulative'], 17)
             self.assertEqual(pdoc2['channels']['backend_api_usage']['cumulative_api_calls'], 55)
             self.assertEqual(pdoc2['popular_paths']['by_category']['agy']['count'], 7)
+
+    def test_readme_and_workflow_use_github_pages_not_jsdelivr(self):
+        readme = (ROOT / 'README.md').read_text(encoding='utf-8')
+        base = 'https://liuhanzuo.github.io/InsightPro-plugins/charts'
+        for name in ('downloads-light.svg', 'downloads-dark.svg', 'usage-light.svg', 'usage-dark.svg'):
+            self.assertIn(f'{base}/{name}', readme)
+        self.assertNotIn('cdn.jsdelivr.net', readme)
+        self.assertNotIn('purge.jsdelivr.net', readme)
+
+        workflow = (ROOT / '.github' / 'workflows' / 'update-stats.yml').read_text(encoding='utf-8')
+        self.assertIn(': > .nojekyll', workflow)
+        self.assertIn('git add -f .nojekyll data charts badges', workflow)
+        self.assertIn('CHARTS_CHANGED_FILES=', workflow)
+        self.assertNotIn('jsdelivr', workflow.lower())
+
+        blocks = re.findall(r"(?m)^([ \t]*)[^\n]*python3 - <<'PY'\n(.*?)\n\1PY[ \t]*$", workflow, flags=re.S)
+        self.assertEqual(len(blocks), 3)
+        compiled = []
+        for idx, (_indent, body) in enumerate(blocks):
+            compiled.append(compile(textwrap.dedent(body), f'<workflow:{idx}>', 'exec'))
+
+        warmer_code = compiled[2]
+
+        class FakeResp:
+            def __init__(self, body, status=200, headers=None):
+                self._body = body
+                self.status = status
+                self.headers = headers or {'Content-Type': 'image/svg+xml', 'Cache-Control': 'max-age=600'}
+
+            def read(self):
+                return self._body
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *_exc):
+                return False
+
+        def run_warmer(env, *, cwd, fake_run, fake_urlopen, fake_monotonic=None):
+            old_cwd = os.getcwd()
+            os.chdir(cwd)
+            try:
+                with patch.dict(os.environ, env, clear=True), \
+                        patch.object(subprocess, 'run', side_effect=fake_run), \
+                        patch.object(urllib.request, 'urlopen', side_effect=fake_urlopen), \
+                        patch.object(time, 'sleep', return_value=None), \
+                        patch.object(time, 'monotonic', side_effect=fake_monotonic or (lambda: 0.0)):
+                    try:
+                        exec(warmer_code, {'__name__': '__main__'})
+                    except SystemExit as exc:
+                        self.assertEqual(exc.code, 0)
+            finally:
+                os.chdir(old_cwd)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            charts_dir = Path(tmp) / '_stats' / 'charts'
+            charts_dir.mkdir(parents=True)
+            svgs = {
+                'charts/downloads-light.svg': b'<svg>dl-light</svg>',
+                'charts/downloads-dark.svg': b'<svg>dl-dark</svg>',
+                'charts/usage-light.svg': b'<svg>usage-new</svg>',
+                'charts/usage-dark.svg': b'<svg>usage-dark</svg>',
+            }
+            for rel, raw in svgs.items():
+                (Path(tmp) / '_stats' / rel).write_bytes(raw)
+
+            # 1. has_pages=false skips polling and Camo warming entirely
+            calls = []
+            run_warmer(
+                {'GITHUB_REPOSITORY': 'liuhanzuo/InsightPro-plugins', 'CHARTS_CHANGED': 'true'},
+                cwd=tmp,
+                fake_run=lambda *a, **k: subprocess.CompletedProcess(a[0], 0, 'false\n', ''),
+                fake_urlopen=lambda req, timeout=15: calls.append((req.get_method(), req.full_url)),
+            )
+            self.assertEqual(calls, [])
+
+            # 2. Malformed STATS_PAGES_BASE_URL values are rejected safely
+            for bad_url in ('https://@example.com/', 'https://example.com:99999/', 'https://example.com/a)b', 'http://example.com/'):
+                calls = []
+                run_warmer(
+                    {'GITHUB_REPOSITORY': 'liuhanzuo/InsightPro-plugins', 'STATS_PAGES_BASE_URL': bad_url},
+                    cwd=tmp,
+                    fake_run=lambda *a, **k: (_ for _ in ()).throw(AssertionError('gh should not be called')),
+                    fake_urlopen=lambda req, timeout=15: calls.append((req.get_method(), req.full_url)),
+                )
+                self.assertEqual(calls, [], bad_url)
+
+            # 3. Changed usage-light.svg polls usage-light (not only downloads-light) and skips stale GET on timeout
+            camo_methods = []
+            now_vals = iter([0.0, 125.0, 125.0, 125.0])
+
+            def fake_markdown_run(cmd, **_kwargs):
+                if 'markdown' in cmd:
+                    text_arg = next(x for x in cmd if x.startswith('text='))[5:]
+                    rendered = ''.join(
+                        f'<img src="https://camo.githubusercontent.com/{"a"*40}/{u.encode().hex()}">'
+                        for u in re.findall(r'!\[\]\(([^)]+)\)', text_arg)
+                    )
+                    return subprocess.CompletedProcess(cmd, 0, rendered, '')
+                return subprocess.CompletedProcess(cmd, 0, 'true\n', '')
+
+            def fake_timeout_urlopen(req, timeout=15):
+                if req.full_url.startswith('https://camo.githubusercontent.com/'):
+                    target = bytes.fromhex(req.full_url.rsplit('/', 1)[-1]).decode('utf-8')
+                    camo_methods.append((req.get_method(), target.rsplit('/', 1)[-1]))
+                    return FakeResp(b'<svg>ok</svg>')
+                if req.full_url.endswith('usage-light.svg'):
+                    return FakeResp(b'<svg>usage-stale</svg>')
+                raise AssertionError(f'Unexpected probe URL: {req.full_url}')
+
+            run_warmer(
+                {
+                    'GITHUB_REPOSITORY': 'liuhanzuo/InsightPro-plugins',
+                    'CHARTS_CHANGED': 'true',
+                    'CHARTS_CHANGED_FILES': 'charts/usage-light.svg',
+                },
+                cwd=tmp,
+                fake_run=fake_markdown_run,
+                fake_urlopen=fake_timeout_urlopen,
+                fake_monotonic=lambda: next(now_vals, 125.0),
+            )
+            self.assertIn(('PURGE', 'usage-light.svg'), camo_methods)
+            self.assertNotIn(('GET', 'usage-light.svg'), camo_methods)
+            self.assertIn(('GET', 'downloads-light.svg'), camo_methods)
+
+            # 4. Uppercase STATS_PAGES_BASE_URL is lowercased and matches when all changed SVGs deploy
+            camo_seen = []
+
+            def fake_ok_urlopen(req, timeout=15):
+                if req.full_url.startswith('https://camo.githubusercontent.com/'):
+                    target = bytes.fromhex(req.full_url.rsplit('/', 1)[-1]).decode('utf-8')
+                    camo_seen.append((req.get_method(), target))
+                    return FakeResp(svgs['charts/' + target.rsplit('/', 1)[-1]])
+                rel = 'charts/' + req.full_url.rsplit('/', 1)[-1]
+                return FakeResp(svgs[rel])
+
+            run_warmer(
+                {
+                    'GITHUB_REPOSITORY': 'liuhanzuo/InsightPro-plugins',
+                    'STATS_PAGES_BASE_URL': 'HTTPS://EXAMPLE.COM/Charts',
+                    'CHARTS_CHANGED': 'true',
+                    'CHARTS_CHANGED_FILES': 'charts/usage-light.svg',
+                },
+                cwd=tmp,
+                fake_run=fake_markdown_run,
+                fake_urlopen=fake_ok_urlopen,
+            )
+            self.assertIn(('GET', 'https://example.com/Charts/charts/usage-light.svg'), camo_seen)
 
 
 if __name__ == '__main__':
